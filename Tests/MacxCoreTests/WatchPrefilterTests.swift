@@ -30,7 +30,8 @@ struct WatchPrefilterTests {
         "/Library/Application Support", "/Users/v/Library/Application Support", "/Users/v/Library/Application Support/Foo",
         "/Users/v", "/Users/v/Downloads", "/Users/v/Downloads/sub", "/private/etc/periodic/daily", "/usr/local/bin",
         "/Library/Security/SecurityAgentPlugins", "/Users/v/Library/Caches/x", "/private/tmp", "/Users/v/x/LaunchAgents",
-        "/Applications/X.app/Contents/Library/LoginItems",
+        "/Applications/X.app/Contents/Library/LoginItems", "/private/etc", "/private/etc/sudoers.d",
+        "/usr/lib/cron/tabs",
     ]
 
     @Test func launchItemsHiddenAppleFoldersAndDownloadsAreKept() {
@@ -60,7 +61,7 @@ struct WatchPrefilterTests {
                 "/Users/v/Library/Caches/x", "/private/tmp", "/Users/v/Documents", "/Users/v/.cargo/bin", "/Applications/X.app/Contents",
                 "/Users/v/Library/Application Support/Foo", "/Users/v/Downloads/sub", "/Users/v/x/LaunchAgents",
             ] + watched
-        let names = ["a.plist", "com.apple.a.plist", ".com.apple.a", "a.dmg", "b", ".zshrc"]
+        let names = ["a.plist", "com.apple.a.plist", ".com.apple.a", "a.dmg", "b", ".zshrc", "sudoers", "v"]
         for kind in ["create", "rename"] {
             for d in dirs + Self.manyFolders {
                 for n in names {
