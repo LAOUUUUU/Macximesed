@@ -401,6 +401,7 @@ struct PerformanceView: View {
             }
             let next = SlowdownAdvisor.explain(
                 uses: found, front: FrontApp.shared.lastPath, ownApp: Self.ownApp, selfPID: getpid(), shown: Set(insights.map(\.id)),
+                running: NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.path },
                 memory: memory, onBattery: PowerSource.onBattery, diskFreeFraction: diskFree)
             if next.map(\.id) != insights.map(\.id) { Motion.animate { insights = next } } else { insights = next }
             boostOn = TweakLedger.load(at: Boost.defaultLedger) != nil

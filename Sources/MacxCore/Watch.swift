@@ -389,7 +389,8 @@ final class ExecHashCache: @unchecked Sendable {
 public struct WatchPrefilter: Sendable {
     /// `"<folder>"`: a new file's `dir` is exactly the folder.
     let exact: [[UInt8]]
-    /// `"<folder>/`: an existing file's full path (checked only when the line has `existing_file`).
+    /// `"<folder>/`: an existing file's full path (checked only when the line has `existing_file`), kept only when
+    /// no further slash follows before the closing quote, so a file deep inside the folder is skipped too.
     let prefix: [[UInt8]]
 
     public init(folders: [String]) {
@@ -401,12 +402,29 @@ public struct WatchPrefilter: Sendable {
     public func worthDecoding(_ line: String) -> Bool {
         var line = line
         return line.withUTF8 { bytes in
-            func has(_ needle: [UInt8]) -> Bool {
-                needle.withUnsafeBufferPointer { memmem(bytes.baseAddress, bytes.count, $0.baseAddress, $0.count) != nil }
+            guard let base = bytes.baseAddress else { return true }
+            func find(_ needle: [UInt8], from: Int) -> Int? {
+                needle.withUnsafeBufferPointer { n in
+                    memmem(base + from, bytes.count - from, n.baseAddress, n.count).map {
+                        base.distance(to: $0.assumingMemoryBound(to: UInt8.self))
+                    }
+                }
+            }
+            func has(_ needle: [UInt8]) -> Bool { find(needle, from: 0) != nil }
+            /// Some occurrence of `needle` is followed by a name with no `/` up to the closing quote.
+            func directChild(_ needle: [UInt8]) -> Bool {
+                var from = 0
+                while from < bytes.count, let at = find(needle, from: from) {
+                    var i = at + needle.count
+                    while i < bytes.count, bytes[i] != UInt8(ascii: "\""), bytes[i] != UInt8(ascii: "/") { i += 1 }
+                    if i < bytes.count, bytes[i] == UInt8(ascii: "\"") { return true }
+                    from = at + 1
+                }
+                return false
             }
             guard has(Self.create) || has(Self.rename) else { return true }
             if exact.contains(where: has) { return true }
-            return has(Self.existing) && prefix.contains(where: has)
+            return has(Self.existing) && prefix.contains(where: directChild)
         }
     }
 

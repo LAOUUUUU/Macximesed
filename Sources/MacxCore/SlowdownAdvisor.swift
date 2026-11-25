@@ -61,6 +61,11 @@ public enum SlowdownAdvisor {
         return String(path[..<r.lowerBound]) + ".app"
     }
 
+    /// The app a process counts towards: the outermost running app it sits in, else its outermost .app.
+    static func owner(of path: String, running: [String]) -> String? {
+        running.filter { path.hasPrefix($0 + "/") }.min { $0.count < $1.count } ?? appBundle(of: path)
+    }
+
     /// The running apps (their bundle paths) a Quit for `app` should ask to quit: the app itself, or the app it sits
     /// inside (Steam's "Steam Helper.app" lives in Steam.AppBundle/Steam, which isn't a .app). Helpers often aren't
     /// registered as running apps, but quitting the app they belong to quits them.
@@ -72,8 +77,11 @@ public enum SlowdownAdvisor {
     ///   "background".
     /// - ownApp, selfPID: Macximesed itself, never named.
     /// - shown: ids of the insights on screen now; those stay until they drop below `calm`.
+    /// - running: bundle paths of the running apps. A process counts towards the outermost one it sits in, so the
+    ///   row names the app Quit will ask (Steam, whose bundle isn't a .app, not "Steam Helper"); otherwise towards
+    ///   its outermost .app.
     public static func explain(
-        uses: [CPUUse], front: String?, ownApp: String? = nil, selfPID: Int32? = nil, shown: Set<String> = [],
+        uses: [CPUUse], front: String?, ownApp: String? = nil, selfPID: Int32? = nil, shown: Set<String> = [], running: [String] = [],
         memory: MemoryState? = nil, onBattery: Bool = false, diskFreeFraction: Double? = nil
     ) -> [Insight] {
         func over(_ cpu: Double, _ id: String) -> Bool { cpu >= (shown.contains(id) ? calm : busy) }
@@ -87,7 +95,7 @@ public enum SlowdownAdvisor {
         var byApp: [String: Double] = [:]
         for u in uses where !Boost.applePrefixes.contains(where: { u.path.hasPrefix($0) }) {
             guard u.pid != selfPID, !inside(u.path, ownApp), !inside(u.path, front) else { continue }
-            if let app = appBundle(of: u.path) { byApp[app, default: 0] += u.cpuPercent }
+            if let app = owner(of: u.path, running: running) { byApp[app, default: 0] += u.cpuPercent }
         }
         for (app, cpu) in byApp.sorted(by: { $0.value > $1.value }) {
             // The app around the front one (GeForce NOW's launcher while its streamer is in front) isn't background.

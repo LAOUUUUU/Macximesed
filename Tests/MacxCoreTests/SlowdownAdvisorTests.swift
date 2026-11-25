@@ -71,6 +71,20 @@ struct SlowdownAdvisorTests {
         #expect(!found.contains { $0.kind == .backgroundApp })
     }
 
+    /// The row is named after the app Quit will actually ask: Steam, not "Steam Helper", and Steam's own
+    /// processes (which sit in no .app) count towards it.
+    @Test func aHogIsNamedAfterTheRunningAppThatOwnsIt() {
+        let steam = "/Users/v/Library/Application Support/Steam/Steam.AppBundle/Steam"
+        let uses = [
+            use(steam + "/Contents/MacOS/Frameworks/Steam Helper.app/Contents/MacOS/Steam Helper", 12, pid: 1),
+            use(steam + "/Contents/MacOS/steam_osx", 6, pid: 2),
+        ]
+        let hog = SlowdownAdvisor.explain(uses: uses, front: "/Applications/Safari.app", running: [steam, "/Applications/Safari.app"])
+            .first { $0.kind == .backgroundApp }
+        #expect(hog?.appPath == steam)
+        #expect(hog?.title.hasPrefix("Steam is using 18%") == true)
+    }
+
     @Test func macximesedNeverNamesItself() {
         let own = "/Users/v/Applications/Macximesed.app"
         let found = SlowdownAdvisor.explain(
