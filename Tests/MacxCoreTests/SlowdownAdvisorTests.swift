@@ -51,7 +51,60 @@ struct SlowdownAdvisorTests {
         #expect(!found.contains { $0.kind == .backgroundApp })
     }
 
-    @Test func webPagesVideoSpotlightAndWindowServerAreExplained() {
+    /// Steam's real bundle isn't a .app: its helpers' outermost .app is "Steam Helper.app", which is never front.
+    @Test func helpersInsideANonAppFrontBundleAreNotHogs() {
+        let steam = "/Users/v/Library/Application Support/Steam/Steam.AppBundle/Steam"
+        let helper = steam + "/Contents/MacOS/Frameworks/Steam Helper.app/Contents/MacOS/Steam Helper"
+        let found = SlowdownAdvisor.explain(uses: [use(helper, 20)], front: steam)
+        #expect(!found.contains { $0.kind == .backgroundApp })
+    }
+
+    /// The front app nested inside another (GeForce NOW's streamer): its launcher isn't a background hog.
+    @Test func theAppAroundTheFrontOneIsNotAHog() {
+        let launcher = "/Applications/GeForceNOW.app"
+        let streamer = launcher + "/Contents/MacOS/GeForceNOWStreamer.app"
+        let found = SlowdownAdvisor.explain(
+            uses: [
+                use(streamer + "/Contents/MacOS/GeForceNOWStreamer", 40, pid: 1), use(launcher + "/Contents/MacOS/GeForceNOW", 16, pid: 2),
+            ],
+            front: streamer)
+        #expect(!found.contains { $0.kind == .backgroundApp })
+    }
+
+    @Test func macximesedNeverNamesItself() {
+        let own = "/Users/v/Applications/Macximesed.app"
+        let found = SlowdownAdvisor.explain(
+            uses: [use(own + "/Contents/MacOS/macx", 40, pid: 7), use("/Users/v/dev/.build/debug/macx", 40, pid: 8)], front: nil,
+            ownApp: own, selfPID: 8)
+        #expect(found.isEmpty)
+    }
+
+    /// Enter at 15%, leave below 10%: an app hovering around 15% doesn't make the section blink every 2 s.
+    @Test func aShownInsightStaysUntilItDropsBelowTen() {
+        let roblox = "/Applications/Roblox.app/Contents/MacOS/RobloxPlayer"
+        #expect(SlowdownAdvisor.explain(uses: [use(roblox, 12)], front: nil).isEmpty)
+        let first = SlowdownAdvisor.explain(uses: [use(roblox, 16)], front: nil)
+        let shown = Set(first.map(\.id))
+        #expect(SlowdownAdvisor.explain(uses: [use(roblox, 12)], front: nil, shown: shown).map(\.id) == first.map(\.id))
+        #expect(SlowdownAdvisor.explain(uses: [use(roblox, 9)], front: nil, shown: shown).isEmpty)
+    }
+
+    @Test func quitFindsTheAppThatOwnsAHelper() {
+        let running = [
+            "/Users/v/Library/Application Support/Steam/Steam.AppBundle/Steam", "/Applications/Docker.app", "/Applications/Safari.app",
+        ]
+        #expect(
+            SlowdownAdvisor.quitTargets(
+                for: "/Users/v/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/Frameworks/Steam Helper.app",
+                running: running) == ["/Users/v/Library/Application Support/Steam/Steam.AppBundle/Steam"])
+        #expect(SlowdownAdvisor.quitTargets(for: "/Applications/Docker.app", running: running) == ["/Applications/Docker.app"])
+        #expect(SlowdownAdvisor.quitTargets(for: "/Applications/Spotify.app", running: running).isEmpty)
+        // A prefix that isn't a folder boundary doesn't count.
+        #expect(SlowdownAdvisor.quitTargets(for: "/Applications/Safari.app2", running: running).isEmpty)
+    }
+
+    /// Only the root watch can read Spotlight's and WindowServer's CPU, so the app doesn't claim to explain them.
+    @Test func webPagesAndVideoAreExplained() {
         let found = SlowdownAdvisor.explain(
             uses: [
                 use(
@@ -60,12 +113,8 @@ struct SlowdownAdvisorTests {
                 use(
                     "/System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService",
                     20),
-                use(
-                    "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds_stores",
-                    40),
-                use("/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer", 45),
             ], front: nil)
-        #expect(Set(found.map(\.kind)) == [.webPage, .videoDecoding, .spotlight, .windowServer])
+        #expect(Set(found.map(\.kind)) == [.webPage, .videoDecoding])
     }
 
     @Test func memoryBatteryAndDiskNotes() {

@@ -13,6 +13,8 @@ struct PerformanceView: View {
     @State private var allUses: [CPUUse] = []
     @State private var insights: [SlowdownAdvisor.Insight] = []
     @State private var quitting: SlowdownAdvisor.Insight?
+    @State private var diskFree: Double?
+    @State private var diskReadAt: Date?
     @State private var byMemory = false
     @State private var boostOn = TweakLedger.load(at: Boost.defaultLedger) != nil
     @State private var applied = Set(Tune.applied())
@@ -24,6 +26,9 @@ struct PerformanceView: View {
     @State private var hooks = GameHooks.load()
     @State private var jitter: String?
     @State private var socdPermitted = SOCDController.permitted
+
+    /// Macximesed's own bundle, so "Why it's slow" never offers to quit the app you're in.
+    static let ownApp: String? = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main.bundleURL.path : nil
 
     /// Serious or critical: macOS is slowing the chip down to cool it.
     var hot: Bool { level == .serious || level == .critical }
@@ -82,6 +87,7 @@ struct PerformanceView: View {
                 .padding(.horizontal, 48).padding(.bottom, 32)
             }
         }
+        .background { quitDialog }
         .motion(value: note)
         .task { await sample() }
         .task { if games == nil { loadGames() } }
@@ -116,7 +122,6 @@ struct PerformanceView: View {
                     }
                     Text(byMemory ? formatMemory(u.memoryBytes) : "\(Int(u.cpuPercent))%").font(Fonts.mono(12))
                         .frame(width: 84, alignment: .trailing)
-
                 }
                 .padding(.vertical, 8)
                 .background(alignment: .bottom) { Hairline() }
@@ -149,18 +154,30 @@ struct PerformanceView: View {
                 .background(alignment: .bottom) { Hairline() }
             }
         }
-        .confirmationDialog(
-            "Quit \(quitting.flatMap { $0.appPath }.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension } ?? "")?",
-            isPresented: Binding(get: { quitting != nil }, set: { if !$0 { quitting = nil } })
-        ) {
-            Button("Quit") {
-                if let path = quitting?.appPath, !FrontApp.quit(appAt: path) { note = "It had already quit." }
-                quitting = nil
+    }
+
+    /// On the page, not on the section: the section can leave when the app calms down while the dialog is open.
+    var quitDialog: some View {
+        Color.clear
+            .confirmationDialog(
+                "Quit \(quitting?.appPath.map(SlowdownAdvisor.name(of:)) ?? "")?",
+                isPresented: Binding(get: { quitting != nil }, set: { if !$0 { quitting = nil } })
+            ) {
+                Button("Quit") {
+                    if let path = quitting?.appPath {
+                        switch FrontApp.quit(appAt: path) {
+                        case .asked: break
+                        case .refused: note = "\(SlowdownAdvisor.name(of: path)) didn't quit. Quit it from its own menu."
+                        case .notRunning:
+                            note = "\(SlowdownAdvisor.name(of: path)) isn't running as an app. Quit it from its own window or menu."
+                        }
+                    }
+                    quitting = nil
+                }
+                Button("Cancel", role: .cancel) { quitting = nil }
+            } message: {
+                Text("An ordinary quit, so it can ask you to save first.")
             }
-            Button("Cancel", role: .cancel) { quitting = nil }
-        } message: {
-            Text("An ordinary quit, so it can ask you to save first.")
-        }
     }
 
     // MARK: Tune
@@ -377,10 +394,14 @@ struct PerformanceView: View {
             pressure = ThermalPressure.current()
             memory = MemoryState.current()
             allUses = found
-            let disk = DiskUsage.startupVolume()
+            // The free-space query takes about 5 ms on the main thread, and free space changes slowly: once a minute.
+            if diskReadAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true {
+                diskFree = DiskUsage.startupVolume().map { 1 - $0.usedFraction }
+                diskReadAt = Date()
+            }
             let next = SlowdownAdvisor.explain(
-                uses: found, front: FrontApp.shared.lastPath, memory: memory, onBattery: PowerSource.onBattery,
-                diskFreeFraction: disk.map { 1 - $0.usedFraction })
+                uses: found, front: FrontApp.shared.lastPath, ownApp: Self.ownApp, selfPID: getpid(), shown: Set(insights.map(\.id)),
+                memory: memory, onBattery: PowerSource.onBattery, diskFreeFraction: diskFree)
             if next.map(\.id) != insights.map(\.id) { Motion.animate { insights = next } } else { insights = next }
             boostOn = TweakLedger.load(at: Boost.defaultLedger) != nil
         }

@@ -247,15 +247,17 @@ struct Watch: ParsableCommand {
         let reviews = DispatchQueue(label: "macx.watch.gatekeeper")
 
         let started = Date()
+        let prefilter = WatchPrefilter(folders: rules.fileFolders + [downloadsDir])
+        // Every line eslogger sends counts as a sign of life, even one the prefilter skips.
         var seen = 0
         // Until eslogger exits. Each chunk gets its own autorelease pool (see LineReader).
         LineReader.forEachLine(out.fileHandleForReading) { line in
-            guard ESEvent.worthDecoding(line), let e = ESEvent.parse(line) else { return }
             seen += 1
             if seen == 1 {
                 Log.info("watch", "first event from eslogger: watching")
                 if background { try? DaemonStatus(state: .watching, message: "Watching; alerts go to \(log.file.path).").write() }
             }
+            guard prefilter.worthDecoding(line), let e = ESEvent.parse(line) else { return }
             Log.trace("watch", "event \(e.kind) pid \(e.process?.pid ?? 0)")
             if !noDownloads, let path = DownloadWatch.finishedDownload(e, downloads: downloadsDir) {
                 downloads.check(URL(fileURLWithPath: path))

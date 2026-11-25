@@ -30,7 +30,7 @@ Candidates, each with a stored before-value and an undo, measured before it's li
 
 ### More, added on Lao's ask (checked 2026-11-25)
 
-#### Per-game advice for the games Lao plays
+#### Per-game advice for popular Mac games
 - **Minecraft (Prism Launcher, Modrinth App).** Prism runs a native ARM64 Minecraft, which is the first step on Apple silicon. Sodium (rendering) plus Lithium (game logic) is the standard pair, and FerriteCore cuts memory ([Sodium](https://modrinth.com/project/sodium), [Mac Native modpack](https://modrinth.com/modpack/mac-native)). Metal renderers exist but are alpha ([MetalRender](https://modrinth.com/mod/metalrender), [mcopt](https://github.com/noahdunnagan/mcopt/wiki)). More memory isn't always better, because bigger heaps mean longer garbage-collection pauses ([guide](https://www.online-tech-tips.com/minecraft-performance-optimization-guide/)).
   **Recommendation:** a read-only Minecraft check. macx reads each Prism/Modrinth instance's own settings and mods folder and reports whether Java is ARM64 or Intel (Rosetta), how much memory is set aside compared with the Mac's, and which of Sodium, Lithium and FerriteCore are missing, with a link to each on Modrinth. It never edits an instance.
 - **Roblox.** Roblox has an official *Maximum Framerate* setting (up to 240) ([Roblox](https://devforum.roblox.com/t/introducing-the-maximum-framerate-setting/2995965/1)). The old `ClientAppSettings.json` FPS flag is marked outdated, must be redone after every update, and is unverified for 2026 ([DevForum](https://devforum.roblox.com/t/how-to-unlock-the-60-fps-cap-withwithout-software/2220352)). macOS caps the frame rate at the display's refresh rate, so above 60 FPS is wasted on the Air's 60 Hz screen ([rbxfpsunlocker-osx](https://github.com/lanylow/rbxfpsunlocker-osx/releases)).
@@ -46,7 +46,7 @@ Candidates, each with a stored before-value and an undo, measured before it's li
 
 ### Small boosts (Lao, 2026-11-25: "even if it's a small boost, a boost is a boost")
 Each one is reversible, measured on Lao's Mac where it can be, and shown with what it costs:
-- **Background hogs:** an app using CPU while it isn't the front app (Roblox at 30% while Lao wasn't playing, 2026-11-25) gets a line: "Roblox is using 30% in the background. Quit it?", with Quit asking first.
+- **Background hogs:** an app using CPU while it isn't the front app (a game at 30% while it wasn't being played, seen 2026-11-25) gets a line: "<App> is using 30% in the background. Quit it?", with Quit asking first.
 - **Heavy browser tab:** `com.apple.WebKit.WebContent` or a Chrome renderer at the top says "a web page is busy", which tab-heavy browsing usually is.
 - **Video decoding in the background** (`VTDecoderXPCService`) at the top: a video still playing somewhere, or a moving wallpaper.
 - **Moving (Aerial) wallpapers** keep the GPU decoding video. Detect a dynamic wallpaper and offer a still one (the user's own choice in Settings; macx only explains and opens the pane).

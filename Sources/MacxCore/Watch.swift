@@ -45,21 +45,6 @@ public struct ESEvent: Sendable, Equatable {
     /// events read by `WatchRules.evaluateMore`. Numbers and bools are kept as text; byte arrays as hex.
     public var fields: [String: String] = [:]
 
-    /// A cheap text check before decoding: most of eslogger's stream on a busy Mac is file creates in caches and
-    /// temp folders, which no rule reads. Those are skipped without JSON parsing; every other event is kept. A create
-    /// or rename matters only in a folder named LaunchAgents/LaunchDaemons, Application Support (both WatchRules) or
-    /// Downloads (DownloadWatch); no slashes in the needles, because eslogger writes them as `\/`.
-    public static func worthDecoding(_ line: String) -> Bool {
-        var line = line
-        return line.withUTF8 { bytes in
-            func has(_ needle: StaticString) -> Bool {
-                memmem(bytes.baseAddress, bytes.count, needle.utf8Start, needle.utf8CodeUnitCount) != nil
-            }
-            guard has(#""event":{"create""#) || has(#""event":{"rename""#) else { return true }
-            return has("LaunchAgents") || has("LaunchDaemons") || has("Application Support") || has("Downloads")
-        }
-    }
-
     public static func parse(_ line: String) -> ESEvent? {
         guard let data = line.data(using: .utf8), let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
             let events = root["event"] as? [String: Any], let (kind, rawBody) = events.first
@@ -181,6 +166,14 @@ public struct WatchRules: Sendable {
     public var feed: HashFeed? { feedSource.current }
     let hashes = ExecHashCache()
 
+    var launchDirs: [String] {
+        ["/Library/LaunchDaemons", "/Library/LaunchAgents", home.standardizedFileURL.path + "/Library/LaunchAgents"]
+    }
+    var appSupportDir: String { home.standardizedFileURL.path + "/Library/Application Support" }
+
+    /// Every folder whose direct children the create and rename rules read: the watch prefilter keeps these.
+    public var fileFolders: [String] { launchDirs + [appSupportDir] }
+
     /// eslogger events the rules use. `open` is left out: it's far too noisy to watch live.
     public static let events = ["exec", "create", "rename", "deleteextattr", "btm_launch_item_add"] + moreEvents
 
@@ -259,7 +252,6 @@ public struct WatchRules: Sendable {
             guard let path = e.filePath else { break }
             let dir = (path as NSString).deletingLastPathComponent
             let name = (path as NSString).lastPathComponent
-            let launchDirs = ["/Library/LaunchDaemons", "/Library/LaunchAgents", "\(h)/Library/LaunchAgents"]
             if launchDirs.contains(dir), name.hasSuffix(".plist") {
                 if name.hasPrefix("com.apple."), !(e.process?.isPlatform ?? false) {
                     add(
@@ -269,7 +261,7 @@ public struct WatchRules: Sendable {
                     add("new-launch-item", .medium, "Something set itself to start automatically", path)
                 }
             }
-            if dir == "\(h)/Library/Application Support", name.hasPrefix(".com.apple.") {
+            if dir == appSupportDir, name.hasPrefix(".com.apple.") {
                 add("fake-apple-folder", .critical, "Hidden Apple-named folder created in your Application Support (AMOS hides here)", path)
             }
 
@@ -388,4 +380,37 @@ final class ExecHashCache: @unchecked Sendable {
         lock.unlock()
         return h
     }
+}
+
+/// A cheap text check before decoding: most of eslogger's stream on a busy Mac is file creates in caches and temp
+/// folders, which no rule reads. A create or rename is kept only if it lands directly in one of `folders` (the rules'
+/// `fileFolders` and the Downloads folder); every other event is kept. eslogger writes slashes as `\/`; both forms
+/// are matched, so a change there can only make it keep more.
+public struct WatchPrefilter: Sendable {
+    /// `"<folder>"`: a new file's `dir` is exactly the folder.
+    let exact: [[UInt8]]
+    /// `"<folder>/`: an existing file's full path (checked only when the line has `existing_file`).
+    let prefix: [[UInt8]]
+
+    public init(folders: [String]) {
+        let forms = folders.flatMap { [$0, $0.replacingOccurrences(of: "/", with: "\\/")] }
+        exact = forms.map { Array("\"\($0)\"".utf8) }
+        prefix = folders.flatMap { [$0 + "/", $0.replacingOccurrences(of: "/", with: "\\/") + "\\/"] }.map { Array("\"\($0)".utf8) }
+    }
+
+    public func worthDecoding(_ line: String) -> Bool {
+        var line = line
+        return line.withUTF8 { bytes in
+            func has(_ needle: [UInt8]) -> Bool {
+                needle.withUnsafeBufferPointer { memmem(bytes.baseAddress, bytes.count, $0.baseAddress, $0.count) != nil }
+            }
+            guard has(Self.create) || has(Self.rename) else { return true }
+            if exact.contains(where: has) { return true }
+            return has(Self.existing) && prefix.contains(where: has)
+        }
+    }
+
+    static let create = Array(#""event":{"create""#.utf8)
+    static let rename = Array(#""event":{"rename""#.utf8)
+    static let existing = Array(#""existing_file""#.utf8)
 }

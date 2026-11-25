@@ -15,6 +15,13 @@ public enum LaunchMode: Equatable, Sendable {
         let real = arguments.filter { !$0.hasPrefix("-psn_") }
         return real.isEmpty ? .app : .cli
     }
+
+    /// Whether the app may ask for the notification centre: `UNUserNotificationCenter.current()` aborts the whole
+    /// process (an NSAssertion inside UserNotifications) outside an app bundle, e.g. `macx app` from a development
+    /// build. Crash report 2026-11-24.
+    public static func notificationsAvailable(bundleURL: URL, bundleID: String?) -> Bool {
+        bundleURL.pathExtension == "app" && bundleID != nil
+    }
 }
 
 /// Alerts with the same rule and the same program, folded into one row. A day of development can log

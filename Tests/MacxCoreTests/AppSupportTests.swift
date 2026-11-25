@@ -293,3 +293,16 @@ struct UpdatedInfoTests {
         #expect(env == ["OTHER": "x", "MACX_APP": "1"])
     }
 }
+
+/// Asking for the notification centre outside an app bundle aborts the process (crash 2026-11-24).
+@Suite("Mac app: notifications")
+struct NotificationsAvailableTests {
+    @Test func onlyInsideABundledApp() {
+        #expect(
+            LaunchMode.notificationsAvailable(
+                bundleURL: URL(fileURLWithPath: "/Applications/Macximesed.app"), bundleID: "dev.macximesed.macx"))
+        #expect(!LaunchMode.notificationsAvailable(bundleURL: URL(fileURLWithPath: "/Users/v/dev/.build/debug"), bundleID: nil))
+        #expect(!LaunchMode.notificationsAvailable(bundleURL: URL(fileURLWithPath: "/Users/v/dev/.build/debug"), bundleID: "x"))
+        #expect(!LaunchMode.notificationsAvailable(bundleURL: URL(fileURLWithPath: "/Applications/Macximesed.app"), bundleID: nil))
+    }
+}

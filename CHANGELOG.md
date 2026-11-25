@@ -5,7 +5,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ## [Unreleased]
 
 ### Added
-- **Why it's slow** on the Performance tab: plain-words reasons from what's busy right now (Photos analysing your library, Spotlight indexing, a busy web page, video playing somewhere, window drawing), with what actually helps. Apple's processes are matched by their exact path in /System and never stopped. Apps using 15%+ CPU while you're in another app get a **Quit…** button (an ordinary quit, after asking). Also notes tight memory, running on battery and a disk over 90% full.
+- **Why it's slow** on the Performance tab: plain-words reasons from what's busy right now (Photos analysing your library, a busy web page, video playing somewhere), with what actually helps. Apple's processes are matched by their exact path in /System and never stopped. Apps using 15%+ CPU while you're in another app get a **Quit…** button (an ordinary quit, after asking; a helper's own app is the one asked). A reason stays until it drops below 10%, so it doesn't blink. The app you're in, the app around it (a launcher whose game window is in front) and Macximesed itself are never called background apps. Also notes tight memory, running on battery and a disk over 90% full (read once a minute). Spotlight and window drawing aren't explained: they run as other users, and the app can't read their CPU time.
 
 - **Minecraft check** (`macx games minecraft`, and Game tips on the Performance tab): for each Prism Launcher and Modrinth App instance, whether Java is Apple-silicon native, whether its memory suits the pack (over half your RAM, or a big pack on too little), and which speed mods are missing for its loader. Reads only.
 - **Game tips:** your screen's refresh rate (games are capped there), and Roblox advice: use its own Maximum Frame Rate setting, no FPS unlockers.
@@ -14,12 +14,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - **Risky tier** (`macx risky`, and a folded-away Risky section on the Performance tab): Spotlight indexing off, hibernation off, Power Nap off, and a purge of Time Machine's local snapshots. Three confirmations each; the old values are stored and an undo script is written; the purge is the one thing that can't be undone and says so. Turning off Apple's background agents isn't included: macOS 27 refuses it while SIP is on (tested).
 
 ### Changed
-- **The background watch does far less work on a busy Mac:** file creates and renames outside launch-item folders, Application Support and Downloads (most of eslogger's stream) are skipped with a 1.5 µs byte search instead of a 283 µs JSON decode. Every 5 minutes it hands freed memory back to macOS.
+- **The background watch does far less work on a busy Mac:** file creates and renames that don't land directly in a folder the rules read (the launch-item folders, your Application Support and Downloads; most of eslogger's stream) are skipped with a byte search (about 1.5 µs) instead of a JSON decode (about 283 µs). The folder list comes from the rules themselves, so a new rule can't be filtered out unseen, and every line eslogger sends still counts as a sign it's working. Every 5 minutes it hands freed memory back to macOS.
 - **Closing the app window frees it:** the pages, their memory and their timers are dropped when you close the window, and rebuilt when you open it again.
 
 ### Fixed
 - **Snappier pages:** switching pages is a short cross-fade instead of a slide (which made SwiftUI re-measure the whole page every frame), only the first dozen rows of a long list ease in, and the Performance tab updates its numbers every 2 s without animating the whole list. Page switches measure 0-75 ms in a debug build. `MACX_APP_SNAPSHOT` also writes each page's time to `timings.txt`.
-- **The app could crash on start when it wasn't running from inside Macximesed.app** (e.g. `macx app` from a development build): asking for the notification centre aborts the process there. Notifications are skipped in that case now. Crash report from 2026-11-24.
+- **The app could crash on start when it wasn't running from inside Macximesed.app** (e.g. `macx app` from a development build): asking for the notification centre aborts the process there. Notifications are skipped in that case now, and the app no longer waits forever for a notification status it can't get. Crash report from 2026-11-24.
 
 ## [0.4.1] - 2026-11-25
 

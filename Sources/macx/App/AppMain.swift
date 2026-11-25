@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         status = StatusController(model: model, openWindow: { [weak self] section in self?.showWindow(section) })
         let env = ProcessInfo.processInfo.environment
         NotificationCenterGuard.center?.delegate = self
+        // Start tracking the front app now, while you're still in it: created later, it would only see Macximesed.
+        _ = FrontApp.shared
         model.runSetup = { [weak self] in self?.showSetup() }
         // For checking the design without Screen Recording: the app draws its own window into PNG files and quits.
         if let dir = env["MACX_APP_SNAPSHOT"], !dir.isEmpty {

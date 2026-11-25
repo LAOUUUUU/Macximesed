@@ -3,10 +3,11 @@ import IOKit.ps
 
 /// "Why it's slow" (research/performance-v3/RESEARCH.md): plain-words explanations of what's slowing the Mac, from
 /// the live CPU list and a few system facts. Apple's processes are recognised by their exact path under /System,
-/// never by name, and macx never stops them: the advice says what actually helps.
+/// never by name, and macx never stops them: the advice says what actually helps. Spotlight (`mds`, `mds_stores`)
+/// and WindowServer run as other users, so the app can't read their CPU time and doesn't try to explain them.
 public enum SlowdownAdvisor {
     public enum Kind: String, Sendable, Equatable, Hashable {
-        case photosAnalysis, spotlight, windowServer, webPage, videoDecoding, backgroundApp, memoryTight, onBattery, diskNearlyFull
+        case photosAnalysis, webPage, videoDecoding, backgroundApp, memoryTight, onBattery, diskNearlyFull
     }
 
     public struct Insight: Sendable, Equatable, Identifiable {
@@ -20,6 +21,8 @@ public enum SlowdownAdvisor {
 
     /// CPU (100% = one core) above which a known process is worth explaining, and a background app worth naming.
     static let busy: Double = 15
+    /// Once shown, an insight stays until it drops below this, so one hovering near 15% doesn't blink every 2 s.
+    static let calm: Double = 10
 
     static let known: [(Kind, [String], String, String)] = [
         (
@@ -30,21 +33,6 @@ public enum SlowdownAdvisor {
             ],
             "Photos is analysing your library",
             "It recognises faces, objects and text, and can run for hours after an update. Leave the Mac plugged in overnight and it finishes; quitting it doesn't help, macOS restarts it."
-        ),
-        (
-            .spotlight,
-            [
-                "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds_stores",
-                "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds",
-            ],
-            "Spotlight is indexing",
-            "Usually after an update or copying lots of files. It settles by itself; plugged in, it's done sooner."
-        ),
-        (
-            .windowServer,
-            ["/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"],
-            "macOS's window drawing is busy",
-            "One app is usually behind it (many windows, an animated wallpaper, a paused virtual machine). Quit the busiest app and watch whether it drops."
         ),
         (
             .webPage,
@@ -64,36 +52,51 @@ public enum SlowdownAdvisor {
         ),
     ]
 
+    /// "Discord" for /Applications/Discord.app.
+    public static func name(of app: String) -> String { ((app as NSString).lastPathComponent as NSString).deletingPathExtension }
+
     /// The outermost `.app` a path belongs to (helpers count towards their app), or nil.
     public static func appBundle(of path: String) -> String? {
         guard let r = path.range(of: ".app/") else { return nil }
         return String(path[..<r.lowerBound]) + ".app"
     }
 
-    static func isApple(_ path: String) -> Bool {
-        ["/System/", "/usr/", "/bin/", "/sbin/", "/Library/Apple/"].contains { path.hasPrefix($0) }
+    /// The running apps (their bundle paths) a Quit for `app` should ask to quit: the app itself, or the app it sits
+    /// inside (Steam's "Steam Helper.app" lives in Steam.AppBundle/Steam, which isn't a .app). Helpers often aren't
+    /// registered as running apps, but quitting the app they belong to quits them.
+    public static func quitTargets(for app: String, running: [String]) -> [String] {
+        running.filter { $0 == app || app.hasPrefix($0 + "/") }
     }
 
+    /// - front: the bundle of the app you were last in. Its processes, and the app it sits inside, are never
+    ///   "background".
+    /// - ownApp, selfPID: Macximesed itself, never named.
+    /// - shown: ids of the insights on screen now; those stay until they drop below `calm`.
     public static func explain(
-        uses: [CPUUse], front: String?, memory: MemoryState? = nil, onBattery: Bool = false, diskFreeFraction: Double? = nil
+        uses: [CPUUse], front: String?, ownApp: String? = nil, selfPID: Int32? = nil, shown: Set<String> = [],
+        memory: MemoryState? = nil, onBattery: Bool = false, diskFreeFraction: Double? = nil
     ) -> [Insight] {
+        func over(_ cpu: Double, _ id: String) -> Bool { cpu >= (shown.contains(id) ? calm : busy) }
+        func inside(_ path: String, _ bundle: String?) -> Bool { bundle.map { path == $0 || path.hasPrefix($0 + "/") } ?? false }
         var out: [Insight] = []
         for (kind, paths, title, advice) in known {
             let cpu = uses.filter { paths.contains($0.path) }.reduce(0) { $0 + $1.cpuPercent }
-            if cpu >= busy { out.append(Insight(kind: kind, title: "\(title) (\(Int(cpu))%)", advice: advice)) }
+            if over(cpu, kind.rawValue) { out.append(Insight(kind: kind, title: "\(title) (\(Int(cpu))%)", advice: advice)) }
         }
         // Apps working while you're in another one, helpers added up under their app.
         var byApp: [String: Double] = [:]
-        for u in uses where !isApple(u.path) {
+        for u in uses where !Boost.applePrefixes.contains(where: { u.path.hasPrefix($0) }) {
+            guard u.pid != selfPID, !inside(u.path, ownApp), !inside(u.path, front) else { continue }
             if let app = appBundle(of: u.path) { byApp[app, default: 0] += u.cpuPercent }
         }
-        for (app, cpu) in byApp.sorted(by: { $0.value > $1.value }) where cpu >= busy && app != front {
-            let name = ((app as NSString).lastPathComponent as NSString).deletingPathExtension
-            out.append(
-                Insight(
-                    kind: .backgroundApp, title: "\(name) is using \(Int(cpu))% in the background",
-                    advice: "It isn't the app you're in. If you're not using it, quitting it frees the CPU and cools the Mac.",
-                    appPath: app))
+        for (app, cpu) in byApp.sorted(by: { $0.value > $1.value }) {
+            // The app around the front one (GeForce NOW's launcher while its streamer is in front) isn't background.
+            guard !inside(front ?? "", app) else { continue }
+            let insight = Insight(
+                kind: .backgroundApp, title: "\(name(of: app)) is using \(Int(cpu))% in the background",
+                advice: "It isn't the app you're in. If you're not using it, quitting it frees the CPU and cools the Mac.",
+                appPath: app)
+            if over(cpu, insight.id) { out.append(insight) }
         }
         if let m = memory, m.pressure != .normal {
             out.append(

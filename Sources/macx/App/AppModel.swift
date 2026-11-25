@@ -164,9 +164,12 @@ final class AppModel {
 
     /// Only the status crosses back: UNNotificationSettings isn't Sendable in the macOS 15 SDK, and the async
     /// `notificationSettings()` would hand it across actors (a build error there, fine on 26).
+    /// Without a notification centre (a development build) the answer is "not asked yet"; the continuation must
+    /// always be resumed, or the task waiting on it hangs.
     static func authorizationStatus() async -> UNAuthorizationStatus {
-        await withCheckedContinuation { c in
-            NotificationCenterGuard.center?.getNotificationSettings { c.resume(returning: $0.authorizationStatus) }
+        guard let center = NotificationCenterGuard.center else { return .notDetermined }
+        return await withCheckedContinuation { c in
+            center.getNotificationSettings { c.resume(returning: $0.authorizationStatus) }
         }
     }
 

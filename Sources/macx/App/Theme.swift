@@ -255,7 +255,6 @@ struct PageHeader<Actions: View>: View {
 enum Motion {
     static let quick = Animation.easeOut(duration: 0.14)
     static let standard = Animation.easeOut(duration: 0.24)
-    static let page = Animation.easeOut(duration: 0.28)
     static let settle = Animation.spring(response: 0.34, dampingFraction: 0.88)
     /// The gap between rows easing in one after another, and the most rows that wait for their turn.
     static let stagger = 0.03
@@ -301,7 +300,7 @@ struct Reveal: ViewModifier {
                     shown = true
                     return
                 }
-                withAnimation(Motion.standard.delay(Double(min(order, Motion.maxStaggered)) * Motion.stagger)) { shown = true }
+                withAnimation(Motion.standard.delay(Double(order) * Motion.stagger)) { shown = true }
             }
     }
 }

@@ -258,10 +258,10 @@ struct UpdatePrompt: View {
     }
 }
 
-/// `UNUserNotificationCenter.current()` aborts the whole process (an NSAssertion inside UserNotifications) when macx
-/// isn't running from inside its app bundle, e.g. `macx app` from a development build. Crash report 2026-11-24.
+/// The notification centre, or nil where asking for it would abort the process (`LaunchMode.notificationsAvailable`).
 enum NotificationCenterGuard {
     static var center: UNUserNotificationCenter? {
-        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil ? UNUserNotificationCenter.current() : nil
+        LaunchMode.notificationsAvailable(bundleURL: Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier)
+            ? UNUserNotificationCenter.current() : nil
     }
 }
