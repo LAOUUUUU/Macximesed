@@ -1,5 +1,6 @@
 import AppKit
 import MacxCore
+import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -24,6 +25,9 @@ struct PerformanceView: View {
     @State private var boosts: [SmallBoosts.Note] = []
     @State private var agents: [StartupWeight.Agent]?
     @State private var agentCosts: [StartupWeight.Cost] = []
+    /// Listed by the background watch (nil: it hasn't, or isn't installed).
+    @State private var loginItems: [StartupWeight.LoginItem]?
+    @State private var loginCosts: [StartupWeight.LoginItemCost] = []
     /// Biggest first as of the first sample, then kept: rows don't move under the pointer every 2 s.
     @State private var agentOrder: [String]?
     @State private var byMemory = false
@@ -98,7 +102,7 @@ struct PerformanceView: View {
                     live.reveal(0)
                     if !boosts.isEmpty { smallBoosts.transition(.opacity) }
                     tune.reveal(1)
-                    if !agentCosts.isEmpty { startsAtLogin.reveal(2) }
+                    if !agentCosts.isEmpty || loginItems != nil { startsAtLogin.reveal(2) }
                     gamesSection.reveal(3)
                     whilePlaying.reveal(4)
                     gameTips.reveal(5)
@@ -214,7 +218,7 @@ struct PerformanceView: View {
             header(
                 "Starts at login",
                 info:
-                    "Launch agents from other apps that start with your login. Biggest first when the page opened, by what each one's program was using. Off stops it starting from your next login (it keeps running until then), and On puts it back. Ones run by a script interpreter can't be told apart from other scripts, so they're not measured. Login items and computer-wide daemons are on the Startup items page."
+                    "Launch agents from other apps that start with your login. Biggest first when the page opened, by what each one's program was using. Off stops it starting from your next login (it keeps running until then), and On puts it back. Ones run by a script interpreter can't be told apart from other scripts, so they're not measured. Login items are listed by the background watch (only root can list them) and switched in Login Items settings. Computer-wide daemons are on the Startup items page."
             )
             ForEach(agentRows, id: \.agent.label) { c in
                 HStack(spacing: 12) {
@@ -238,8 +242,28 @@ struct PerformanceView: View {
                 .padding(.vertical, 9)
                 .background(alignment: .bottom) { Hairline() }
             }
+            ForEach(loginCosts, id: \.item.name) { c in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(c.item.name).font(Fonts.sans(13.5)).lineLimit(1)
+                        Text(c.item.enabled ? "login item" : "login item, switched off").font(Fonts.mono(11)).foregroundStyle(Ink.grey)
+                    }
+                    Spacer()
+                    Text(c.processes == 0 ? "not running" : "\(formatMemory(c.memoryBytes)) now").font(Fonts.mono(12))
+                        .foregroundStyle(Ink.grey)
+                }
+                .padding(.vertical, 9)
+                .background(alignment: .bottom) { Hairline() }
+            }
+            if loginItems == nil {
+                Text("Login items show here once the background watch has listed them (only root can).").font(Fonts.sans(12))
+                    .foregroundStyle(Ink.grey).padding(.top, 10)
+            }
             HStack(spacing: 10) {
                 Button("All startup items") { model.section = .startup }.buttonStyle(PlainButtonStyle())
+                if loginItems != nil {
+                    Button("Login Items settings") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(PlainButtonStyle())
+                }
                 if agentCosts.count > agentRows.count {
                     Text("and \(agentCosts.count - agentRows.count) more launch agents").font(Fonts.sans(12)).foregroundStyle(Ink.grey)
                 }
@@ -257,6 +281,7 @@ struct PerformanceView: View {
     /// Ranked at the next sample, so rows don't all read "not running" first.
     func loadAgents() async {
         agents = await Task.detached(priority: .utility) { StartupWeight.agents() }.value
+        loginItems = StartupWeight.readLoginItems(from: StartupWeight.loginItemsPath(uid: getuid()))
     }
 
     /// On the page, not on the section: the section can leave when the app calms down while the dialog is open.
@@ -537,6 +562,12 @@ struct PerformanceView: View {
                 agentOrder = order
                 let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
                 agentCosts = ranked.sorted { (place[$0.agent.label] ?? .max) < (place[$1.agent.label] ?? .max) }
+            }
+            if let loginItems, !found.isEmpty {
+                let ranked = StartupWeight.rank(loginItems: loginItems, uses: found)
+                // Same order as when the page opened, like the agents.
+                let order = loginCosts.isEmpty ? ranked.map(\.item.name) : loginCosts.map(\.item.name)
+                loginCosts = ranked.sorted { (order.firstIndex(of: $0.item.name) ?? .max) < (order.firstIndex(of: $1.item.name) ?? .max) }
             }
             // Only when it changed: writing the page's own state makes SwiftUI rebuild every section.
             let boosted = TweakLedger.load(at: Boost.defaultLedger) != nil

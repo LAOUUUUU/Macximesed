@@ -140,6 +140,16 @@ struct Watch: ParsableCommand {
                 if ticks == 1 || ticks % 10 == 0 { try? SelfFootprint.current()?.write() }
                 // What heated the Mac in the last hour, a minute at a time (round 4 item 6).
                 if ticks % 2 == 0 { heat.tick() }
+                // The signed-in user's login items, for Starts at login (only root can list them; round 4 item 4).
+                // On another queue: sfltool can take up to 8 s, and this queue also handles SIGTERM.
+                if ticks % 120 == 2, let user = WatchUser.resolve() {
+                    DispatchQueue.global(qos: .utility).async {
+                        guard let dump = try? ProcessRunner(timeout: 8).run("/usr/bin/sfltool", ["dumpbtm"]) else { return }
+                        try? StartupWeight.save(
+                            loginItems: StartupWeight.loginItems(fromDump: dump, uid: user.uid),
+                            to: StartupWeight.loginItemsPath(uid: user.uid), owner: (user.uid, user.gid))
+                    }
+                }
                 guard stamp.changed() else { return }
                 Log.info("watch", "binary changed after an update; restarting")
                 print("macx was updated; restarting on the new version.")

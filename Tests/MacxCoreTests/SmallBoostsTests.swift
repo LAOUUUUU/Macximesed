@@ -261,4 +261,66 @@ struct SmallBoostsTests {
         #expect(SmallBoosts.batteryHealth(fromSmartBattery: ["DesignCapacity": 0, "AppleRawMaxCapacity": 10]) == nil)
         #expect(SmallBoosts.batteryHealth(fromSmartBattery: [:]) == nil)
     }
+
+    static let dump = """
+        ========================
+         Records for UID 501 : 1234
+        ========================
+
+         Items:
+
+         #1:
+                         Name: Opal
+                         Type: login item (0x4)
+                  Disposition: [enabled, allowed, notified] (0xb)
+                          URL: file:///Applications/Opal.app/
+            Bundle Identifier: com.withopal.opal
+
+         #2:
+                         Name: WireGuardLoginItemHelper
+                         Type: login item (0x4)
+                  Disposition: [disabled, allowed, notified] (0xa)
+                          URL: Contents/Library/LoginItems/WireGuardLoginItemHelper.app
+
+         #3:
+                         Name: AnyDesk
+                         Type: legacy daemon (0x10010)
+                  Disposition: [enabled, disallowed, notified] (0x9)
+                          URL: /Library/LaunchDaemons/com.philandro.anydesk.service.plist
+
+        ========================
+         Records for UID 502 : 5678
+        ========================
+
+         Items:
+
+         #1:
+                         Name: SomeoneElsesApp
+                         Type: login item (0x4)
+                  Disposition: [enabled, allowed, notified] (0xb)
+                          URL: file:///Applications/Other.app/
+        """
+
+    /// Round 4 item 4: login items come from the watch's `sfltool dumpbtm` (root only), one user's at a time.
+    @Test func loginItemsAreOneUsersAndCostedByTheirApp() throws {
+        let mine = StartupWeight.loginItems(fromDump: Self.dump, uid: 501)
+        #expect(mine.map(\.name) == ["Opal", "WireGuardLoginItemHelper"])
+        #expect(mine[0].app == "/Applications/Opal.app")
+        #expect(mine[0].enabled && !mine[1].enabled)
+        #expect(StartupWeight.loginItems(fromDump: Self.dump, uid: 502).map(\.name) == ["SomeoneElsesApp"])
+        let uses = [
+            use("/Applications/Opal.app/Contents/MacOS/Opal", 1, pid: 1, mem: 120 << 20),
+            use(
+                "/Applications/AmneziaWG.app/Contents/Library/LoginItems/WireGuardLoginItemHelper.app/Contents/MacOS/WireGuardLoginItemHelper",
+                0, pid: 2, mem: 8 << 20),
+        ]
+        let ranked = StartupWeight.rank(loginItems: mine, uses: uses)
+        #expect(ranked.map(\.item.name) == ["Opal", "WireGuardLoginItemHelper"])
+        #expect(ranked[0].memoryBytes == 120 << 20 && ranked[1].memoryBytes == 8 << 20)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("macx-login-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try StartupWeight.save(loginItems: mine, to: file, owner: nil)
+        #expect(StartupWeight.readLoginItems(from: file) == mine)
+        #expect(StartupWeight.loginItemsPath(uid: 501).lastPathComponent == "login-items-501.json")
+    }
 }
