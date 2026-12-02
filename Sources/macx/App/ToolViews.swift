@@ -414,7 +414,7 @@ struct CheckView: View {
                 } else if !ChamberSession.isSetUp() {
                     HStack(spacing: 4) {
                         Text("The chamber isn't set up yet.").font(Fonts.sans(14)).foregroundStyle(Ink.grey)
-                        InfoButton(text: "It downloads a small Linux system (about 60 MB) once. In Terminal:", detail: "macx chamber setup")
+                        InfoButton(text: "It downloads a small Linux system (about 70 MB) once. In Terminal:", detail: "macx chamber setup")
                     }
                 } else {
                     HStack(spacing: 16) {

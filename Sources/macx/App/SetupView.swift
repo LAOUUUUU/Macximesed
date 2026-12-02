@@ -176,7 +176,7 @@ struct SetupView: View {
                 extraRow("Open in the menu bar at login", "your login items", isOn: login) { login = $0 }
                 extraRow(
                     "Detonation chamber",
-                    model.chamber == .ready ? "already set up" : "downloads 50 MB from Alpine Linux",
+                    model.chamber == .ready ? "already set up" : "downloads about 70 MB from Alpine Linux",
                     isOn: chamber || model.chamber == .ready,
                     info: "Runs a suspicious script in a tiny throwaway Linux machine with no network, and judges what it tried."
                 ) { chamber = $0 }

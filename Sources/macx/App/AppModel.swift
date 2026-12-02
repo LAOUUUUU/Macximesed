@@ -200,7 +200,7 @@ final class AppModel {
         }
     }
 
-    /// `macx chamber setup --yes` as you (no root): about 50 MB from Alpine Linux, every file checked.
+    /// `macx chamber setup --yes` as you (no root): about 70 MB from Alpine Linux, every file checked.
     func setUpChamber() {
         chamber = .settingUp
         let exe = Self.executable
