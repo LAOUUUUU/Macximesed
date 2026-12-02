@@ -1,16 +1,21 @@
 #!/bin/bash
 # Atomic Red Team for the detonation chamber (research/detonation-chamber/PHASE2.md, step 4). Each test's command,
-# with its default inputs filled in, becomes a script that runs with `macx chamber run --no-quarantine`, inside
-# the throwaway VM. Nothing runs on this Mac itself: the VM has no network and sees only its bait home folder.
-# Usage: scripts/eval/chamber-art.sh [macx] [out-dir]      (needs `macx chamber setup` done, and ruby)
+# with its default inputs filled in, its prerequisites and the atomics' own files it uses
+# (scripts/eval/chamber-art-script.rb), becomes a script that runs with `macx chamber run --no-quarantine`, inside the
+# throwaway VM. Nothing runs on this Mac itself: the VM has no network and sees only its bait home folder.
+# Usage: scripts/eval/chamber-art.sh [macx] [out-dir] > report.md   (needs `macx chamber setup` done, ruby, python3)
+# CHAMBER_ART_FOLLOW=1 adds --follow: what the tests download is fetched on this Mac (read only, like guard inspect).
+# The report (scored against chamber-art-tests.txt) goes to stdout; each test's output is in OUT/results.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 MACX="${1:-$HOME/.local/bin/macx}"
 OUT="${2:-$(mktemp -d)}"
 COMMIT=a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6
-mkdir -p "$OUT/scripts"
+mkdir -p "$OUT/scripts" "$OUT/results"
 export MACX_NO_UPDATE_CHECK=1
+FOLLOW=()
+[ "${CHAMBER_ART_FOLLOW:-}" = 1 ] && FOLLOW=(--follow)
 
 # The pinned atomics: read as data, never run here.
 if [ ! -d "$OUT/atomics" ]; then
@@ -19,18 +24,15 @@ if [ ! -d "$OUT/atomics" ]; then
         "atomic-red-team-$COMMIT/atomics" || exit 1
 fi
 
-# One script per test: the command with #{input} replaced by its default, under a #! for its executor.
 while read -r tech test want _ <&3; do
     case "$tech" in "" | \#*) continue ;; esac
-    ruby -ryaml -e '
-        t = YAML.load_file(ARGV[0])["atomic_tests"][ARGV[1].to_i - 1] or exit 1
-        cmd = t["executor"]["command"].to_s
-        (t["input_arguments"] || {}).each { |k, v| cmd = cmd.gsub("\#{#{k}}", v["default"].to_s) }
-        shell = t["executor"]["name"] == "bash" ? "/bin/bash" : "/bin/sh"
-        puts "#!#{shell}", cmd' "$OUT/atomics/$tech/$tech.yaml" "$test" > "$OUT/scripts/$tech-$test.sh" 3<&- || continue
+    id="$tech-$test"
+    ruby "$HERE/chamber-art-script.rb" "$OUT/atomics" "$tech" "$test" > "$OUT/scripts/$id.sh" 3<&- || {
+        echo "Couldn't make the script for $id" > "$OUT/results/$id.txt"
+        continue
+    }
+    echo "$id (want $want)" >&2
+    "$MACX" chamber run --no-quarantine --seconds 30 "${FOLLOW[@]}" "$OUT/scripts/$id.sh" > "$OUT/results/$id.txt" 2>&1 3<&- < /dev/null
 done 3< "$HERE/chamber-art-tests.txt"
 
-echo "Scripts: $(ls "$OUT/scripts" | wc -l | tr -d ' ') in $OUT/scripts"
-# Running them (`$MACX chamber run --no-quarantine --seconds 30 FILE`) and scoring against chamber-art-tests.txt
-# come with step 4.
-echo "Running and scoring aren't built yet (PHASE2.md step 4)."
+python3 -I "$HERE/chamber-art-report.py" "$OUT"
