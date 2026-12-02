@@ -24,6 +24,11 @@ public struct IndicatorFeed: SignedFeed {
             case .community: .medium
             }
         }
+
+        /// A kind a newer list knows and this macx doesn't counts as the weakest, rather than losing the whole list.
+        public init(from decoder: Decoder) throws {
+            self = Confidence(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .community
+        }
     }
 
     public struct Label: Codable, Sendable, Equatable {
@@ -71,9 +76,19 @@ public struct IndicatorFeed: SignedFeed {
 
     /// Entries are normalised the way lookups are; a label index that doesn't exist is refused.
     public init(labels: [Label], domains: [String: Int] = [:], urls: [String: Int] = [:], ips: [String: Int] = [:]) throws {
+        try self.init(labels: labels, domains: domains, urls: urls, ips: ips, normalize: true)
+    }
+
+    /// `normalize: false` is for the published list, which the build script already writes in normal form: the zsh hook
+    /// reads it on every Enter that has a link, so it's kept as it is (about half the load time).
+    init(labels: [Label], domains: [String: Int], urls: [String: Int], ips: [String: Int], normalize: Bool) throws {
         let valid = labels.indices
         guard (Array(domains.values) + urls.values + ips.values).allSatisfy(valid.contains) else { throw UpdateError.badChannel }
         self.labels = labels
+        guard normalize else {
+            (self.domains, self.urls, self.ips) = (domains, urls, ips)
+            return
+        }
         self.domains = Dictionary(domains.compactMap { k, v in Self.normalHost(k).map { ($0, v) } }, uniquingKeysWith: { a, _ in a })
         self.urls = Dictionary(urls.compactMap { k, v in Self.normalURL(k).map { ($0, v) } }, uniquingKeysWith: { a, _ in a })
         self.ips = Dictionary(ips.compactMap { k, v in Self.normalIP(k).map { ($0, v) } }, uniquingKeysWith: { a, _ in a })
@@ -82,7 +97,7 @@ public struct IndicatorFeed: SignedFeed {
     public static func parse(_ data: Data) throws -> IndicatorFeed {
         let f = try JSONDecoder().decode(File.self, from: data)
         guard f.schema == 1 else { throw UpdateError.badChannel }
-        return try IndicatorFeed(labels: f.labels, domains: f.domains, urls: f.urls, ips: f.ips)
+        return try IndicatorFeed(labels: f.labels, domains: f.domains, urls: f.urls, ips: f.ips, normalize: false)
     }
 
     // MARK: Lookups
@@ -104,8 +119,25 @@ public struct IndicatorFeed: SignedFeed {
     public func match(url: String) -> Hit? {
         let inner = url.lowercased().hasPrefix("blob:") ? String(url.dropFirst(5)) : url
         if let u = Self.normalURL(inner), let i = urls[u] { return Hit(value: u, kind: .url, label: labels[i]) }
-        guard let host = URLComponents(string: inner)?.host, !host.isEmpty else { return nil }
+        // A link Foundation can't parse (a broken %-escape, say) still has a host to look up.
+        guard let host = URLComponents(string: Self.encoded(inner))?.host ?? Self.hostByPattern(inner), !host.isEmpty else { return nil }
         return match(host: host)
+    }
+
+    static let hostPattern = try? NSRegularExpression(pattern: #"^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/@?#]*@)?(\[[^\]]+\]|[^/:?#]+)"#)
+
+    static func hostByPattern(_ link: String) -> String? {
+        guard let re = hostPattern, let m = re.firstMatch(in: link, range: NSRange(link.startIndex..., in: link)),
+            let r = Range(m.range(at: 1), in: link)
+        else { return nil }
+        return String(link[r])
+    }
+
+    /// Spaces, control and non-ASCII characters %-encoded (upper-case hex), the way the build script writes links.
+    static func encoded(_ s: String) -> String {
+        var allowed = CharacterSet(charactersIn: Unicode.Scalar(0x21)...Unicode.Scalar(0x7E))
+        allowed.insert(charactersIn: "%")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 
     public func match(ip: String) -> Hit? {
@@ -144,13 +176,14 @@ public struct IndicatorFeed: SignedFeed {
 
     /// `scheme://host[:port]/path[?query]`: scheme and host lower-case, default ports and the fragment dropped.
     static func normalURL(_ s: String) -> String? {
-        guard var c = URLComponents(string: s.trimmingCharacters(in: .whitespaces)), let scheme = c.scheme?.lowercased(),
-            let host = c.host.flatMap(normalHost)
+        guard var c = URLComponents(string: encoded(s.trimmingCharacters(in: .whitespaces))), let scheme = c.scheme?.lowercased(),
+            var host = c.host.flatMap(normalHost)
         else { return nil }
+        if host.contains(":"), !host.hasPrefix("[") { host = "[\(host)]" }  // IPv6 keeps its brackets in a link
         if (scheme == "http" && c.port == 80) || (scheme == "https" && c.port == 443) { c.port = nil }
         let port = c.port.map { ":\($0)" } ?? ""
         let path = c.percentEncodedPath.isEmpty ? "/" : c.percentEncodedPath
-        let query = c.percentEncodedQuery.map { "?\($0)" } ?? ""
+        let query = c.percentEncodedQuery.flatMap { $0.isEmpty ? nil : "?\($0)" } ?? ""
         return "\(scheme)://\(host)\(port)\(path)\(query)"
     }
 

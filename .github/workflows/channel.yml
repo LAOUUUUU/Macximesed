@@ -76,8 +76,15 @@ jobs:
           python3 -I scripts/release/make-feed.py out/feed/v1.json
           args+=(--hash-feed out/feed/v1.json)
           # The bad-site list: curated reports, TweetFeed (CC0) and Feodo Tracker (CC0), popular sites left out.
-          python3 -I scripts/release/make-indicators.py out/feed/indicators-v1.json
-          args+=(--indicator-feed out/feed/indicators-v1.json)
+          # If it can't be built this time, the channel keeps naming the last one: it never blocks a release or a floor.
+          if python3 -I scripts/release/make-indicators.py out/feed/indicators-v1.json; then
+            args+=(--indicator-feed out/feed/indicators-v1.json)
+          else
+            echo "::warning::The bad-site list wasn't rebuilt; the channel keeps the previous one."
+            # The upload replaces the whole site, so serve the published copy again (the kept channel entry names it).
+            curl -fsSL "https://laouuuuu.github.io/Macximesed/feed/indicators-v1.json" -o out/feed/indicators-v1.json \
+              || rm -f out/feed/indicators-v1.json
+          fi
           python3 -I scripts/release/make-channel.py "${args[@]}"
       - name: Sign
         env:

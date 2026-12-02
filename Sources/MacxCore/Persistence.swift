@@ -395,7 +395,8 @@ public enum CommandPatterns {
             #"\b(?:\#(fileTools))\b[^;|\n]*(?:Login Data|Web Data|Cookies\.binarycookies|/Cookies["'\s]|key4\.db|logins\.json)"#
         ),
         (.launchctlSubmit, #"\blaunchctl\s+submit\b"#),
-        (.opensScriptEditor, #"\bapplescript://"#),
+        // Only a link that carries a script: a bare applescript:// link just opens Script Editor (and appears in docs).
+        (.opensScriptEditor, #"\bapplescript://[^\s"'<>]*[?&]script="#),
     ]
 
     /// Programs that copy, pack, query or read files.

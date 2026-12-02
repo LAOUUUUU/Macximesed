@@ -480,18 +480,27 @@ public enum FetchError: Error, Equatable, CustomStringConvertible {
     case status(Int)
     case tooBig(Int)
     case network(String)
+    /// The server sent it on to a site on the bad-site list, so that request was never made.
+    case listed(IndicatorFeed.Hit)
 
     public var description: String {
         switch self {
         case .status(let s): "the server answered HTTP \(s)"
         case .tooBig(let n): "it's larger than \(n / 1_000_000) MB"
         case .network(let m): m
+        case .listed(let hit): "it redirects to a site on the bad-site list (\(hit.summary))"
         }
     }
 }
 
 public protocol ScriptFetching: Sendable {
     func fetch(_ url: URL) throws -> FetchResult
+    /// The same, but a redirect to a site the list names (by a report or a tracker) is refused before it's requested.
+    func fetch(_ url: URL, avoiding list: IndicatorFeed?) throws -> FetchResult
+}
+
+extension ScriptFetching {
+    public func fetch(_ url: URL, avoiding list: IndicatorFeed?) throws -> FetchResult { try fetch(url) }
 }
 
 /// Downloads like curl would (same kind of User-Agent, no cookies), so the server sends what the
@@ -511,12 +520,14 @@ public struct URLSessionFetcher: ScriptFetching {
         return "curl/8"
     }
 
-    public func fetch(_ url: URL) throws -> FetchResult {
+    public func fetch(_ url: URL) throws -> FetchResult { try fetch(url, avoiding: nil) }
+
+    public func fetch(_ url: URL, avoiding list: IndicatorFeed?) throws -> FetchResult {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieAcceptPolicy = .never
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 20
-        let hops = RedirectRecorder()
+        let hops = RedirectRecorder(avoiding: list)
         let session = URLSession(configuration: config, delegate: hops, delegateQueue: nil)
         var req = URLRequest(url: url)
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
@@ -534,6 +545,7 @@ public struct URLSessionFetcher: ScriptFetching {
         }.resume()
         done.wait()
         session.finishTasksAndInvalidate()
+        if let hit = hops.blocked { throw FetchError.listed(hit) }
         let (data, response) = try result.get()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw FetchError.status(status) }
@@ -543,26 +555,39 @@ public struct URLSessionFetcher: ScriptFetching {
     }
 }
 
-/// Notes each redirect URLSession follows, so every site on the way can be checked, not only the first and the last.
+/// Notes each redirect URLSession follows, so every site on the way can be checked, not only the first and the last. A
+/// redirect to a site the bad-site list names (by a report or a tracker) is refused before the request goes out.
 final class RedirectRecorder: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let list: IndicatorFeed?
     private let lock = NSLock()
     private var seen: [URL] = []
+    private var stopped: IndicatorFeed.Hit?
+
+    init(avoiding list: IndicatorFeed? = nil) { self.list = list }
+
     var urls: [URL] {
         lock.lock()
         defer { lock.unlock() }
         return seen
     }
 
+    var blocked: IndicatorFeed.Hit? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
+
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        if let u = request.url {
-            lock.lock()
-            seen.append(u)
-            lock.unlock()
-        }
-        completionHandler(request)
+        guard let u = request.url else { return completionHandler(request) }
+        let hit = list?.match(url: u.absoluteString)
+        lock.lock()
+        seen.append(u)
+        if let hit, hit.severity >= .high { stopped = hit }
+        lock.unlock()
+        completionHandler(hit.map { $0.severity >= .high } == true ? nil : request)
     }
 }
 
@@ -608,7 +633,12 @@ public struct PasteReport: Sendable {
             }
             out += r.inspection?.findings ?? []
         }
-        return out
+        // The same listed site can come from the command and from what it downloads: report it once.
+        var seenSites: Set<String> = []
+        return out.filter { f in
+            guard f.rule == "known-bad-site" else { return true }
+            return seenSites.insert(String((f.detail ?? "").split(separator: "\n").first ?? "")).inserted
+        }
     }
 
     public var verdict: Verdict { Verdict.from(findings) }
@@ -650,33 +680,42 @@ public struct PasteInspector: Sendable {
             guard let url = URL(string: run.url) else { return InspectedRun(run: run, error: "not a valid link") }
             if let hit = indicators?.match(url: run.url), hit.severity >= .high { return InspectedRun(run: run, listed: hit) }
             do {
-                let fetched = try fetcher.fetch(url)
+                let fetched = try fetcher.fetch(url, avoiding: indicators)
                 var inspection = ScriptInspector.inspect(
                     fetched.data, url: url, finalURL: fetched.finalURL, knownHosts: knownHosts, indicators: indicators,
                     hops: fetched.redirects)
                 inspection.nested = inspection.nestedDownloads.prefix(5).compactMap { nestedRun in
                     guard let u = URL(string: nestedRun.url) else { return nil }
-                    if let hit = indicators?.match(url: nestedRun.url), hit.severity >= .high {
-                        // Listed: not fetched, but it counts against the script that would download it.
-                        return Inspection(
-                            url: u, finalURL: u, kind: .empty, bytes: 0, sha256: "", behaviours: [],
-                            facts: [
-                                CheckFinding(
-                                    rule: "known-bad-site", severity: hit.severity, title: "Downloads from a known bad site",
-                                    detail: hit.summary)
-                            ], nestedDownloads: [])
+                    if let hit = indicators?.match(url: nestedRun.url), hit.severity >= .high { return Self.listed(u, hit) }
+                    do {
+                        let f = try fetcher.fetch(u, avoiding: indicators)
+                        return ScriptInspector.inspect(
+                            f.data, url: u, finalURL: f.finalURL, knownHosts: knownHosts, indicators: indicators, hops: f.redirects)
+                    } catch FetchError.listed(let hit) {
+                        return Self.listed(u, hit)
+                    } catch {
+                        return nil
                     }
-                    guard let f = try? fetcher.fetch(u) else { return nil }
-                    return ScriptInspector.inspect(
-                        f.data, url: u, finalURL: f.finalURL, knownHosts: knownHosts, indicators: indicators, hops: f.redirects)
                 }
                 let saved = try? save(fetched.data, sha: inspection.sha256, name: url.lastPathComponent)
                 return InspectedRun(run: run, inspection: inspection, savedCopy: saved)
+            } catch FetchError.listed(let hit) {
+                return InspectedRun(run: run, listed: hit)
             } catch {
                 return InspectedRun(run: run, error: (error as? FetchError)?.description ?? error.localizedDescription)
             }
         }
         return PasteReport(command: command, guardResult: result, runs: runs)
+    }
+
+    /// A nested download that wasn't fetched because it leads to a listed site: it counts against the script that has it.
+    static func listed(_ u: URL, _ hit: IndicatorFeed.Hit) -> Inspection {
+        Inspection(
+            url: u, finalURL: u, kind: .empty, bytes: 0, sha256: "", behaviours: [],
+            facts: [
+                CheckFinding(rule: "known-bad-site", severity: hit.severity, title: "Downloads from a known bad site", detail: hit.summary)
+            ],
+            nestedDownloads: [])
     }
 
     /// Owner-only and not executable, so nothing runs it by accident. The folder is private too (0700), since

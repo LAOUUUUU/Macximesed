@@ -7,11 +7,13 @@ public enum ScriptDisguise {
     /// More blank lines than Script Editor or a terminal shows at once.
     static let paddingLines = 40
     /// More spaces than any window is wide.
-    static let paddingSpaces = 150
+    static let paddingSpaces = 200
 
     public static func findings(_ text: String, appleScript: Bool) -> [CheckFinding] {
         var out: [CheckFinding] = []
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        // Windows (CRLF) and classic Mac (CR) line endings too, so padding can't hide behind them.
+        let unified = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let lines = unified.split(separator: "\n", omittingEmptySubsequences: false)
         if let n = codeAfterPadding(lines, appleScript: appleScript) {
             out.append(
                 CheckFinding(
@@ -38,19 +40,19 @@ public enum ScriptDisguise {
     /// on purpose. `«data utxt…»` is text spelled out as hex.
     static let rawCodes = #"«event syso[A-Za-z]{4}»|«data (?:utxt|TEXT|utf8)[0-9A-Fa-f]{8,}»"#
 
-    /// The line of code that follows a run of at least `paddingLines` filler lines (blank, or for AppleScript, comments).
+    /// The line of code that follows at least `paddingLines` blank lines. In AppleScript, comment lines between them don't
+    /// break the run (attackers mix them in) but don't count either, so a long comment header is never padding.
     static func codeAfterPadding(_ lines: [Substring], appleScript: Bool) -> Int? {
-        var run = 0
+        var blanks = 0
         for (i, raw) in lines.enumerated() {
             let t = raw.trimmingCharacters(in: .whitespaces)
-            let filler =
-                t.isEmpty || appleScript && (t.hasPrefix("--") || t.hasPrefix("#") || t.hasPrefix("(*") && t.hasSuffix("*)"))
-            if filler {
-                run += 1
+            if t.isEmpty {
+                blanks += 1
                 continue
             }
-            if run >= paddingLines { return i }
-            run = 0
+            if appleScript, t.hasPrefix("--") || t.hasPrefix("#") || t.hasPrefix("(*") && t.hasSuffix("*)") { continue }
+            if blanks >= paddingLines { return i }
+            blanks = 0
         }
         return nil
     }

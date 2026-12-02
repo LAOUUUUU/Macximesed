@@ -61,7 +61,17 @@ public enum OpenerFile {
     public static let terminalExtensions: Set<String> = ["terminal", "term"]
 
     static func plist(_ url: URL) -> [String: Any]? {
-        (try? Data(contentsOf: url)).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+        regularFileData(url, max: 1 << 20).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+    }
+
+    /// A `file:` link to an app, installer, script or program, or to anything on another disk (`/Volumes/…`).
+    static func opensSomethingThatRuns(_ link: String) -> Bool {
+        guard let path = URL(string: link)?.path, !path.isEmpty else { return true }  // can't tell: assume the worst
+        let ext = (path as NSString).pathExtension.lowercased()
+        if FileExtensions.runnable.contains(ext) || ext == "dmg" || path.hasPrefix("/Volumes/") { return true }
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue
+            && FileManager.default.isExecutableFile(atPath: path)
     }
 
     /// The link in a `.webloc`, `.inetloc` or `.fileloc` (a plist with a `URL` key).
@@ -114,10 +124,18 @@ extension FileChecker {
         if OpenerFile.bookmarkExtensions.contains(ext), let link = OpenerFile.bookmarkLink(url) {
             let scheme = link.split(separator: ":", maxSplits: 1).first.map { $0.lowercased() }
             if scheme == "file" {
-                add("link-file-to-local", .high, "A bookmark file that opens a file on this Mac, not a web page", link)
-            } else if scheme == "applescript", kind != .text {  // an XML plist is read as text, which finds the link already
-                add("opens-script-editor", .high, "Opens Script Editor with a script already typed in", String(link.prefix(300)))
-            } else if kind != .text {
+                // A bookmark to a local page or document is ordinary (Safari makes one when you drag a local page).
+                let runs = OpenerFile.opensSomethingThatRuns(link)
+                add(
+                    "link-file-to-local", runs ? .high : .low,
+                    runs ? "A bookmark file that opens an app or script on this Mac" : "A bookmark file that opens a file on this Mac", link
+                )
+            } else if scheme == "applescript" {
+                // Read from the parsed link: in an XML file the text has `&amp;`, which the text scan can't match.
+                if CommandPatterns.match(link).contains(.opensScriptEditor) {
+                    add("opens-script-editor", .high, "Opens Script Editor with a script already typed in", String(link.prefix(300)))
+                }
+            } else {
                 out += linkFindings(link)
             }
         }
@@ -172,19 +190,21 @@ public enum FileExtensions {
 
 /// Names that lie about what the file is. Each rule is a fact about the characters in the name, not a guess.
 public enum NameCheck {
-    /// Characters that reorder what's shown after them (Finder shows `photo<RLO>gpj.app` as "photoppa.jpg").
-    static let directionControls: Set<Unicode.Scalar> = Set((0x202A...0x202E).compactMap(Unicode.Scalar.init))
-        .union((0x2066...0x2069).compactMap(Unicode.Scalar.init))
+    /// Overrides reverse what's shown after them (Finder shows `photo<RLO>gpj.app` as "photoppa.jpg"). Embeddings, isolates
+    /// and direction marks don't reverse Latin text and are normal around Arabic and Hebrew names and phone numbers.
+    static let directionControls: Set<Unicode.Scalar> = Set([0x202D, 0x202E].compactMap(Unicode.Scalar.init))
+    static let directionMarks: Set<Unicode.Scalar> = Set(
+        ([0x202A, 0x202B, 0x202C, 0x200E, 0x200F, 0x061C] + Array(0x2066...0x2069)).compactMap(Unicode.Scalar.init))
     /// Look like a full stop.
     static let fakeDots: Set<Unicode.Scalar> = Set(
         [0x2024, 0xFF0E, 0xFE52, 0x0701, 0x0702, 0xA4F8, 0x3002].compactMap(Unicode.Scalar.init))
     /// Look like a slash, which a name can't contain.
     static let fakeSlashes: Set<Unicode.Scalar> = Set([0x2215, 0x2044, 0x29F8, 0xFF0F, 0x1735].compactMap(Unicode.Scalar.init))
     /// Invisible on screen.
-    static let invisible: Set<Unicode.Scalar> = Set(
-        [0x200B, 0x2060, 0xFEFF, 0x180E, 0x00AD, 0x200E, 0x200F, 0x061C, 0x3164, 0x2800].compactMap(Unicode.Scalar.init))
-    /// Joiners: needed inside emoji and Persian or Indic words, so they only count between plain ASCII characters.
-    static let joiners: Set<Unicode.Scalar> = Set([0x200C, 0x200D].compactMap(Unicode.Scalar.init))
+    static let invisible: Set<Unicode.Scalar> = Set([0x2060, 0xFEFF, 0x180E, 0x00AD, 0x3164, 0x2800].compactMap(Unicode.Scalar.init))
+    /// Joiners and the zero-width space: needed inside emoji and Persian, Indic and Thai words, so they only count between
+    /// plain ASCII characters.
+    static let joiners: Set<Unicode.Scalar> = Set([0x200B, 0x200C, 0x200D].compactMap(Unicode.Scalar.init))
     /// Cyrillic and Greek letters drawn like Latin ones.
     static let lookAlikes: Set<Character> = Set(
         "аеорсухіјѕԁԛԝүһӏвкмнтАВЕКМНОРСТХІЈЅ" + "αονρτυικΑΒΕΖΗΙΚΜΝΟΡΤΥΧ")
@@ -201,7 +221,7 @@ public enum NameCheck {
         if hasFakeDotBeforeExtension(scalars) {
             add("name-fake-dot", .high, "Its name uses a look-alike dot to fake a file type")
         }
-        if scalars.contains(where: fakeSlashes.contains) {
+        if hasFakeSlash(scalars) {
             add("name-fake-slash", .medium, "Its name has a look-alike slash (real names can't contain one)")
         }
         if hasInvisible(scalars) {
@@ -219,7 +239,7 @@ public enum NameCheck {
     /// The name with every unusual character spelled out, so the detail shows what's really there.
     static func shown(_ name: String) -> String {
         name.unicodeScalars.map { s in
-            let hidden = directionControls.contains(s) || invisible.contains(s) || joiners.contains(s)
+            let hidden = directionControls.contains(s) || directionMarks.contains(s) || invisible.contains(s) || joiners.contains(s)
             return hidden ? String(format: "<U+%04X>", s.value) : String(s)
         }.joined()
     }
@@ -237,6 +257,16 @@ public enum NameCheck {
             if ends, known.contains(word.lowercased()) { return true }
         }
         return false
+    }
+
+    /// A fraction slash between digits is a fraction (`1⁄2 cup`), not a fake path.
+    static func hasFakeSlash(_ s: [Unicode.Scalar]) -> Bool {
+        s.indices.contains { i in
+            guard fakeSlashes.contains(s[i]) else { return false }
+            let digits =
+                i > 0 && i + 1 < s.count && CharacterSet.decimalDigits.contains(s[i - 1]) && CharacterSet.decimalDigits.contains(s[i + 1])
+            return !(s[i] == "\u{2044}" && digits)
+        }
     }
 
     static func hasInvisible(_ s: [Unicode.Scalar]) -> Bool {

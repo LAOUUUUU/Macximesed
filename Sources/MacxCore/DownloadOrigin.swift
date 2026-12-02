@@ -19,9 +19,15 @@ public struct DownloadOrigin: Sendable, Equatable {
 
     public static func parse(_ data: Data) -> DownloadOrigin? {
         guard let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [Any] else { return nil }
-        let strings = list.compactMap { $0 as? String }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        guard !strings.isEmpty else { return nil }
-        return DownloadOrigin(link: strings[0], page: strings.count > 1 ? strings[1] : nil)
+        // Positions matter (link, then page), so an empty first entry stays empty rather than moving the page up.
+        func entry(_ i: Int) -> String? {
+            guard i < list.count, let s = (list[i] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else {
+                return nil
+            }
+            return s
+        }
+        guard entry(0) != nil || entry(1) != nil else { return nil }
+        return DownloadOrigin(link: entry(0), page: entry(1))
     }
 
     public static func read(_ path: String) -> DownloadOrigin? {

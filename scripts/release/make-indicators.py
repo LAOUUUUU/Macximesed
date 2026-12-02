@@ -18,7 +18,7 @@ Left out so the list can't cause false alarms:
 Names, links and addresses are written in the same normal form macx looks them up in (IndicatorFeed.swift).
 The workflow puts this file's SHA-256 into the signed channel, so the list can't be changed on its own.
 """
-import argparse, csv, datetime, io, ipaddress, json, os, sys, urllib.parse, urllib.request, zipfile
+import argparse, csv, datetime, io, ipaddress, json, os, re, sys, urllib.parse, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TWEETFEED = "https://raw.githubusercontent.com/0xDanielLopez/TweetFeed/master/year.csv"
@@ -47,7 +47,7 @@ p.add_argument("--allow-documentation-addresses", action="store_true", help="for
 a = p.parse_args()
 today = datetime.datetime.strptime(a.today, "%Y-%m-%d") if a.today else datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
-def fetch(src, label):
+def fetch(src, label, required=False):
     """Bytes of a local file or an https download; None when it can't be had (one source failing doesn't stop the list)."""
     if src.startswith("https://"):
         if a.offline:
@@ -56,6 +56,8 @@ def fetch(src, label):
             req = urllib.request.Request(src, headers={"User-Agent": "macximesed-feed"})
             return urllib.request.urlopen(req, timeout=90).read()
         except Exception as e:
+            if required:
+                sys.exit(f"{label}: couldn't download ({e}). Not building a list without it: it keeps popular sites out.")
             print(f"{label}: couldn't download ({e}), left out", file=sys.stderr)
             return None
     try:
@@ -67,7 +69,14 @@ def fetch(src, label):
 # --- Normal forms (the same as IndicatorFeed.swift) ---
 
 def refang(v):
-    return v.strip().replace("[.]", ".").replace("(.)", ".").replace("hxxp", "http").replace("[:]", ":")
+    v = v.strip().replace("[.]", ".").replace("(.)", ".").replace("[:]", ":")
+    return re.sub(r"^hxxp", "http", v, flags=re.IGNORECASE)
+
+# Spaces, control and non-ASCII characters %-encoded (upper-case hex), as IndicatorFeed.encoded does.
+KEEP = "".join(chr(c) for c in range(0x21, 0x7F))
+
+def encoded(s):
+    return urllib.parse.quote(s, safe=KEEP)
 
 def norm_host(h):
     h = h.strip().lower().rstrip(".")
@@ -84,7 +93,7 @@ def norm_ip(s):
 
 def norm_url(s):
     try:
-        u = urllib.parse.urlsplit(s.strip())
+        u = urllib.parse.urlsplit(encoded(s.strip()))
         host = u.hostname
         port = u.port
     except ValueError:
@@ -115,7 +124,7 @@ shared = names(a.shared_hosts, "shared hosts")
 protected, protected_ips = names(a.never, "never list"), set()
 for name in MISP_SHARED:
     src = os.path.join(a.misp_dir, name, "list.json") if a.misp_dir else MISP.format(name)
-    raw = None if a.misp_dir and not os.path.exists(src) else fetch(src, f"MISP {name}")
+    raw = None if a.misp_dir and not os.path.exists(src) else fetch(src, f"MISP {name}", required=True)
     for v in json.loads(raw).get("list", []) if raw else []:
         if (h := norm_host(v.lstrip("*."))) is not None:
             shared.add(h)
@@ -123,7 +132,7 @@ for name in MISP_LISTS:
     src = os.path.join(a.misp_dir, name, "list.json") if a.misp_dir else MISP.format(name)
     if a.misp_dir and not os.path.exists(src):
         continue
-    raw = fetch(src, f"MISP {name}")
+    raw = fetch(src, f"MISP {name}", required=True)
     if raw is None:
         continue
     for v in json.loads(raw).get("list", []):
@@ -160,6 +169,7 @@ def ip_ok(ip):
 # --- Collect ---
 
 labels, label_index = [], {}
+RANK = {"community": 1, "tracker": 2, "curated": 3}
 domains, urls, ips = {}, {}, {}
 counts = {}
 
@@ -170,13 +180,18 @@ def label(family, source, confidence):
         labels.append({"family": family, "source": source, "confidence": confidence})
     return label_index[key]
 
+def keep(table, key, lab):
+    """The stronger listing wins when two sources name the same entry."""
+    if key not in table or RANK[labels[lab]["confidence"]] > RANK[labels[table[key]]["confidence"]]:
+        table[key] = lab
+
 def add(kind, value, lab, origin):
     value = refang(value)
     if kind == "domain":
         d = norm_host(value)
         if d is None or not domain_ok(d):
             return drop("popular or shared site")
-        domains.setdefault(d, lab)
+        keep(domains, d, lab)
     elif kind == "url":
         u = norm_url(value)
         if u is None:
@@ -185,12 +200,12 @@ def add(kind, value, lab, origin):
         root = urllib.parse.urlsplit(u).path in ("", "/") and not urllib.parse.urlsplit(u).query
         if root and not domain_ok(host):
             return drop("popular or shared site")
-        urls.setdefault(u, lab)
+        keep(urls, u, lab)
     elif kind == "ip":
         ip = norm_ip(value)
         if ip is None or not ip_ok(ip):
             return drop("private or well-known address")
-        ips.setdefault(ip, lab)
+        keep(ips, ip, lab)
     else:
         return drop("unknown type")
     counts[origin] = counts.get(origin, 0) + 1

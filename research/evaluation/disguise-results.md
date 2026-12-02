@@ -1,6 +1,6 @@
 # Evaluation: disguised files and download origin (macx check)
 
-- Date: 2026-12-02 · macx 0.4.1 · commit 4276a60 · macOS 27.2.1
+- Date: 2026-12-02 · macx 0.4.1 · commit c60a137 · macOS 27.2.1
 - Samples: `Tests/Evaluation/disguised` (harmless), built by `make-samples.sh`; run with `scripts/eval/disguise.sh`.
 - An attack counts as caught when the rule it imitates fires at medium or above. A control is quiet when no
   sharper-checks rule fires on it. Verdicts also include older rules: the sample apps are unsigned, so

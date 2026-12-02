@@ -346,7 +346,13 @@ public struct FileChecker: Sendable {
         case .script, .text:
             r.sha256 = Self.hashFile(url)
             if let text = try? String(contentsOf: url, encoding: .utf8) {
-                r.findings += scan(text: text)
+                // A document that mentions a bad site (a saved page, a note) isn't one: only a script's links count in full.
+                r.findings += scan(text: text).map { f in
+                    guard kind == .text, f.rule == "links-to-known-bad-site" else { return f }
+                    var g = f
+                    g.severity = min(f.severity, .medium)
+                    return g
+                }
                 if kind == .script {
                     r.findings += ScriptDisguise.findings(text, appleScript: url.pathExtension.lowercased() == "applescript")
                 }
@@ -410,6 +416,12 @@ public struct FileChecker: Sendable {
                 r.installs.map(\.label).joined(separator: "; "))
         }
 
+        // A bookmark's own link is read twice (parsed, and as the XML file's text): keep the first, from the parsed link.
+        var once: Set<String> = []
+        r.findings = r.findings.filter {
+            !["opens-script-editor", "links-to-known-bad-site"].contains($0.rule) || once.insert($0.rule).inserted
+        }
+
         // Things inside a disk image or folder count for the whole file.
         for child in r.inner {
             for f in child.findings where f.severity >= .medium {
@@ -448,7 +460,7 @@ public struct FileChecker: Sendable {
 
     /// Links in the text to a site on the bad-site list: one finding, as serious as the worst listing.
     func linkFindings(_ text: String) -> [CheckFinding] {
-        let hits = indicators?.hits(inText: text) ?? []
+        let hits = indicators?.hits(inText: String(text.prefix(2_000_000))) ?? []
         guard let worst = hits.first else { return [] }
         return [
             CheckFinding(

@@ -111,9 +111,9 @@ struct DisguisedFileCheckTests {
 
     @Test func bookmarkToALocalFile() throws {
         let tmp = try TempDir()
-        let f = try tmp.plist("Open me.fileloc", ["URL": "file:///tmp/payload"])
+        let f = try tmp.plist("Open me.fileloc", ["URL": "file:///tmp/payload.command"])
         #expect(finding(try checker().check(f), "link-file-to-local")?.severity == .high)
-        let upper = try tmp.plist("Open me.inetloc", ["URL": "FiLe:///tmp/payload"])
+        let upper = try tmp.plist("Open me.inetloc", ["URL": "FiLe:///tmp/payload.command"])
         #expect(finding(try checker().check(upper), "link-file-to-local") != nil)
     }
 
@@ -237,7 +237,7 @@ struct NameCheckTests {
         // Shows as "photoppa.jpg" in Finder; it's an app.
         #expect(rules("photo\u{202E}gpj.app") == ["name-direction-trick"])
         #expect(severity("photo\u{202E}gpj.app", "name-direction-trick") == .high)
-        #expect(rules("a\u{2067}b.txt") == ["name-direction-trick"])
+        #expect(rules("a\u{202D}b.txt") == ["name-direction-trick"])  // left-to-right override
     }
 
     @Test func lookAlikeDotBeforeAnExtension() {

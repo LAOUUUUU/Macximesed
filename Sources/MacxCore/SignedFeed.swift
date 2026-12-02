@@ -1,4 +1,14 @@
+import Darwin
 import Foundation
+
+/// The bytes of a file that is a plain regular file no bigger than `max`, else nil. Lists and settings files live in folders
+/// the user (or something running as them) can write, so a FIFO there would block a plain read forever and a huge file
+/// would fill memory in the root watch. Symbolic links aren't followed.
+func regularFileData(_ url: URL, max: Int) -> Data? {
+    var st = stat()
+    guard lstat(url.path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size <= off_t(max) else { return nil }
+    return try? Data(contentsOf: url)
+}
 
 /// A list published on GitHub Pages next to the update channel (the malware hash feed, the bad-site list). The signed
 /// channel carries the list's SHA-256, so the list is only accepted byte-for-byte as signed. Lookups are local.
@@ -28,8 +38,11 @@ extension SignedFeed {
         try data.write(to: file, options: .atomic)
     }
 
+    /// Big enough for any list we publish; anything larger isn't one.
+    static var maxBytes: Int { 32 << 20 }
+
     public static func loadCached(from file: URL = Self.defaultFile) -> Self? {
-        (try? Data(contentsOf: file)).flatMap { try? parse($0) }
+        regularFileData(file, max: maxBytes).flatMap { try? parse($0) }
     }
 
     /// The signed channel file saved next to the list, and its signature.
@@ -55,9 +68,9 @@ extension SignedFeed {
         feed: Self, sequence: Int
     )? {
         let c = channelFiles(for: file)
-        guard let json = try? Data(contentsOf: c.json), let sig = try? Data(contentsOf: c.sig),
+        guard let json = regularFileData(c.json, max: 1 << 20), let sig = regularFileData(c.sig, max: 4096),
             let channel = try? verifier.verify(json: json, signature: sig), let named = entry(in: channel),
-            let data = try? Data(contentsOf: file), let feed = try? verified(data, expectedSHA256: named.sha256)
+            let data = regularFileData(file, max: maxBytes), let feed = try? verified(data, expectedSHA256: named.sha256)
         else { return nil }
         return (feed, channel.sequence)
     }
@@ -69,7 +82,7 @@ extension SignedFeed {
         guard let named = entry(in: signed.channel), let url = URL(string: named.url), url.scheme == "https" else {
             return loadCached(from: file)
         }
-        if let cached = try? Data(contentsOf: file), MacxCore.sha256(cached) == named.sha256.lowercased() {
+        if let cached = regularFileData(file, max: maxBytes), MacxCore.sha256(cached) == named.sha256.lowercased() {
             let parsed = try parse(cached)
             try store(cached, signedChannel: signed.json, signature: signed.signature, to: file)
             return parsed

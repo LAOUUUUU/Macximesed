@@ -109,13 +109,15 @@ public struct NetEvent: Sendable, Equatable {
     public var alert: WatchAlert {
         let c = connection
         let line = "\(c.proto.rawValue) \(c.endpoint)\(c.state.map { " (\($0))" } ?? "")\n  watched because of [\(reason)]"
-        if let hit = listed {
+        // A report's or a tracker's listing is its own, stronger alert; a community listing alone only adds a line.
+        if let hit = listed, hit.label.confidence != .community {
             return WatchAlert(
                 rule: "known-bad-address", severity: max(.high, hit.severity), title: "A flagged program talked to a known bad address",
                 detail: line + "\n  " + hit.summary, pid: pid, processPath: path)
         }
+        let extra = listed.map { "\n  " + $0.summary } ?? ""
         return WatchAlert(
-            rule: "network", severity: .high, title: "A flagged program connected out", detail: line, pid: pid, processPath: path)
+            rule: "network", severity: .high, title: "A flagged program connected out", detail: line + extra, pid: pid, processPath: path)
     }
 }
 

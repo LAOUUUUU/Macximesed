@@ -287,12 +287,13 @@ Signatures are read with the Security framework (`anchor apple`, team ID, ad-hoc
 | `script-named-as-document` | medium, high if set to run | A `#!` script with a document or text extension |
 | `archive-named-as-document` | medium | A zip, installer package, disk image or compiled AppleScript under a document's extension (Word and Pages files are zips inside, so they don't count) |
 | `double-extension` | high (medium for a disk image) | An app, installer, script or AppleScript named like a document: `invoice.pdf.app`, `cv.docx.scpt`, or the document type followed by spaces |
-| `name-direction-trick` | high | A right-to-left override in the name, so Finder shows its end backwards |
+| `name-direction-trick` | high | A right-to-left (or left-to-right) override in the name, so Finder shows its end backwards. The direction marks Arabic and Hebrew names and phone numbers normally carry don't count |
 | `name-fake-dot` / `name-fake-slash` | high / medium | A look-alike dot before a file type (`invoice․pdf`), or a look-alike slash |
-| `name-hidden-characters` / `name-look-alike-letters` | medium | Invisible characters, or Cyrillic or Greek letters inside a Latin word (`Gооgle Chrome.app`) |
-| `link-file-to-local` / `opens-script-editor` | high | A `.webloc`, `.inetloc` or `.fileloc` that opens a file on the Mac, or an `applescript://` link (also caught in pastes and scripts) |
+| `name-hidden-characters` / `name-look-alike-letters` | medium | Invisible characters between plain letters (Thai, Persian and emoji need some, so those don't count), or Cyrillic or Greek letters inside a Latin word (`Gооgle Chrome.app`) |
+| `link-file-to-local` | high, low for a document | A `.webloc`, `.inetloc` or `.fileloc` that opens an app, script or program on the Mac, or anything on another disk; one to a local page or document is only noted |
+| `opens-script-editor` | high | An `applescript://` link with a script in it, which opens Script Editor with the script typed in (in bookmark files, pastes, scripts and `open` commands) |
 | `terminal-file-runs-command` | medium | A `.terminal` settings file with a command in it (read from `CommandString`, or the older `ExecutionString`), which is also scanned |
-| `hidden-by-padding` / `raw-apple-event` | high | Code below 40+ blank lines or past 150 spaces; AppleScript written as raw codes (`«event sysoexec»`) or hex data |
+| `hidden-by-padding` / `raw-apple-event` | high | Code below 40+ blank lines (any line endings; comment lines don't count, so a long licence header is fine) or past 200 spaces; AppleScript written as raw codes (`«event sysoexec»`) or hex data |
 | `run-only-applescript` | unknown; medium if downloaded | A compiled AppleScript saved so it can't be read. The script inside an AppleScript app is read like a `.scpt` |
 | `from-…`, `link-type-mismatch` | low to critical | Where it was downloaded from (shown as **From**): a listed site, a bare IP, a paste site or throwaway file host, a link the page made itself, a document link saved as something that runs, plain http |
 
@@ -372,7 +373,7 @@ Where it comes from, rebuilt at each release by `scripts/release/make-indicators
 
 Left out when it's built, so it can't flag ordinary sites: anything that is, or is under, a popular or well-known site ([MISP warninglists](https://github.com/MISP/misp-warninglists), CC0: Tranco's top 10,000, Google, Microsoft, Apple, GitHub, URL shorteners), the big file and code hosts in [`data/indicators/never.txt`](data/indicators/never.txt), and whole shared platforms (`pages.dev`, dynamic DNS…: only someone's own subdomain can be listed, [`shared-hosts.txt`](data/indicators/shared-hosts.txt)). abuse.ch's URLhaus and ThreatFox aren't used: their terms don't allow publishing lists built from them without abuse.ch's written consent.
 
-Where it's looked up: `macx check` and the Downloads watch (where a file came from, links inside scripts, bookmark and Terminal files), `macx guard` (checks, clipboard, history and the zsh hook; the list is only read when the text has a link in it), `macx guard inspect`, and the network follower, which can only compare **addresses**: the kernel's socket table has no site names, so a process talking to a listed domain is caught by what it ran, not by the connection.
+Where it's looked up: `macx check` and the Downloads watch (where a file came from; links inside scripts, bookmark and Terminal files; a document or web page that only mentions a listed site counts as medium at most), `macx guard` (checks, clipboard, history and the zsh hook; the list is only read when the text has a link in it), `macx guard inspect` (a redirect to a listed site is refused before the request goes out), and the network follower, which can only compare **addresses**: the kernel's socket table has no site names, so a process talking to a listed domain is caught by what it ran, not by the connection.
 
 ## Install a release
 Each [release](https://github.com/LAOUUUUU/Macximesed/releases) has, all universal (Apple silicon and Intel) and each with a SHA-256 file:

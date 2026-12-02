@@ -37,6 +37,10 @@ struct IndicatorBuildTests {
             2026-11-20 10:00:00,someone,domain,mail.popular.example,#malware,https://x.example/10
             2026-11-20 10:00:00,someone,ip,10.1.2.3,#C2,https://x.example/11
             2026-11-20 10:00:00,someone,url,https://popular.example/,#malware,https://x.example/12
+            2026-11-20 10:00:00,someone,url,hXXps://upper[.]example/b.sh,#malware,https://x.example/13
+            2026-11-20 10:00:00,someone,url,http://[2001:db8::7]/gate,#C2,https://x.example/14
+            2026-11-20 10:00:00,someone,url,https://unicode.example/путь?q=1,#malware,https://x.example/15
+            2026-11-20 10:00:00,someone,ip,192.0.2.77,#C2,https://x.example/16
 
             """)
         let feodo = try tmp.file("feodo.json", #"[{"ip_address":"192.0.2.77","port":443,"malware":"QakBot"}]"#)
@@ -67,6 +71,12 @@ struct IndicatorBuildTests {
         #expect(feed.match(ip: "198.51.100.23")?.severity == .medium)
         #expect(feed.match(ip: "192.0.2.77")?.label.confidence == .tracker)
         #expect(feed.match(host: "user1.pages.example") != nil)  // someone's own subdomain on a shared platform
+        // The app and the script write links the same way.
+        #expect(feed.match(url: "https://upper.example/b.sh")?.kind == .url)
+        #expect(feed.match(url: "http://[2001:db8::7]/gate")?.kind == .url)
+        #expect(feed.match(url: "https://unicode.example/путь?q=1")?.kind == .url)
+        // Listed by both TweetFeed and Feodo Tracker: the stronger listing wins.
+        #expect(feed.match(ip: "192.0.2.77")?.label.confidence == .tracker)
     }
 
     @Test func leavesOutWhatWouldCauseFalseAlarms() throws {
