@@ -30,6 +30,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - **Snapshots draw whole pages:** `MACX_APP_SNAPSHOT_SIZE=WxH` sets the window size, the Performance page waits for its second sample before it's drawn (it used to be caught mid-animation), and its whole scrolled content is saved too (`*-performance-full.png`).
 - **Closing the app window frees it:** the pages, their memory and their timers are dropped when you close the window, and rebuilt when you open it again.
 
+- **Macximesed's own cost:** the background watch writes its own CPU time and memory (now and peak) 30 s after it starts and every 5 minutes after (`/Library/Logs/Macximesed/footprint.json`); `macx daemon status` and Settings > This app show it, with the app's own, as an average since each started.
 - **Filters and shortcuts:** Apps and Startup items have a *Filter* box (⌘F; Escape clears it) that matches names, bundle IDs, labels, paths and programs, and *Scan again* answers ⌘R (Apps has one now too). The Performance tab has *Add a game…* (pick an app; it runs `macx games add`) instead of pointing to Terminal, and Games comes before While playing.
 - **Errors where they happened:** a tweak or launch agent that fails to switch says why under its own row, in ink; other failures show at the top of the page in ink rather than grey.
 

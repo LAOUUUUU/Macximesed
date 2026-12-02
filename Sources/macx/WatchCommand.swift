@@ -135,6 +135,8 @@ struct Watch: ParsableCommand {
                 // while nothing is happening.
                 ticks += 1
                 if ticks % 10 == 0 { malloc_zone_pressure_relief(nil, 0) }
+                // Its own CPU time and memory, for `macx daemon status` and the app (round 4 item 10).
+                if ticks == 1 || ticks % 10 == 0 { try? SelfFootprint.current()?.write() }
                 guard stamp.changed() else { return }
                 Log.info("watch", "binary changed after an update; restarting")
                 print("macx was updated; restarting on the new version.")

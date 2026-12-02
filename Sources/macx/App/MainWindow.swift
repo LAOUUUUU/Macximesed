@@ -498,6 +498,16 @@ struct SettingsView: View {
                                 Spacer()
                                 Button("Run setup again") { model.runSetup?() }.buttonStyle(PlainButtonStyle())
                             }
+                            // What Macximesed itself costs: this app, and the background watch's own last report.
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("Its own cost").font(Fonts.sans(14))
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text("This app: " + (SelfFootprint.current()?.summary ?? "unknown"))
+                                    if model.installed, let watch = SelfFootprint.read() { Text("Background watch: " + watch.summary) }
+                                }
+                                .font(Fonts.mono(11.5)).foregroundStyle(Ink.grey).textSelection(.enabled)
+                            }
                         }
                     }
                 }
