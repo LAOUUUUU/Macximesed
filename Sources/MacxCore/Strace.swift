@@ -3,7 +3,8 @@ import Foundation
 /// Turns the light chamber's strace output into the events the chamber judge reads. The log comes from the
 /// guest, so it's untrusted: anything that doesn't parse is skipped and counted, never followed.
 ///
-/// Expected command: `strace -f -ttt -qq -s 4096 -e trace=` + `traceSyscalls`.
+/// Expected command: `strace -f -y -ttt -qq -s 4096 -e trace=` + `traceSyscalls`. `-y` names each file handle
+/// (`3</Users/chamber/Library>`, `AT_FDCWD</tmp>`), so paths relative to a folder or the working folder resolve.
 /// Lines: `PID EPOCH.MICROS syscall(args) = result`, plus `<unfinished ...>` / `<... name resumed>` pairs and
 /// `+++ exited with N +++`.
 public enum StraceLog {
@@ -24,6 +25,16 @@ public enum StraceLog {
         var pending: [Int: String] = [:]
         var parent: [Int: Int] = [:]
         var exe: [Int: String] = [:]
+        /// Each process's working folder, as `-y` last showed it.
+        var cwd: [Int: String] = [:]
+        func resolve(_ path: String, handle: String?, pid: Int) -> String {
+            guard !path.hasPrefix("/") else { return path }
+            if let h = handle, let dir = Self.handlePath(h) {
+                if h.hasPrefix("AT_FDCWD") { cwd[pid] = dir }
+                return Self.joined(dir, path)
+            }
+            return cwd[pid].map { Self.joined($0, path) } ?? path
+        }
 
         func process(_ pid: Int) -> ESProcessInfo {
             ESProcessInfo(path: exe[pid] ?? "", pid: pid, ppid: parent[pid], isPlatform: false, teamID: nil, signingID: nil)
@@ -61,9 +72,18 @@ public enum StraceLog {
             var e: ESEvent?
             switch call.name {
             case "clone", "clone3", "fork", "vfork":
-                if call.result > 0 { parent[Int(call.result)] = pid }
+                guard call.result > 0 else { break }
+                let child = Int(call.result)
+                parent[child] = pid
+                if let dir = cwd[pid], cwd[child] == nil { cwd[child] = dir }
+                // The fork itself, so a child that only forks (a subshell) still links its children to the sample.
+                var f = ESEvent(kind: "fork", process: process(pid))
+                f.target = ESProcessInfo(path: exe[pid] ?? "", pid: child, ppid: pid, isPlatform: false, teamID: nil, signingID: nil)
+                e = f
             case "execve":
-                guard call.result == 0, let path = call.string(0) else { break }
+                // ENOEXEC: a script without a #! line; the shell then runs it itself, so it ran all the same.
+                guard call.result == 0 || call.errno == "ENOEXEC", let raw = call.string(0) else { break }
+                let path = resolve(raw, handle: nil, pid: pid)
                 exe[pid] = path
                 var x = ESEvent(kind: "exec", process: process(pid))
                 x.target = ESProcessInfo(path: path, pid: pid, ppid: parent[pid], isPlatform: false, teamID: nil, signingID: nil)
@@ -72,7 +92,9 @@ public enum StraceLog {
             case "openat", "open", "creat":
                 // openat(dirfd, path, flags), open(path, flags), creat(path, mode): creat always creates.
                 let at = call.name == "openat" ? 1 : 0
-                guard call.result >= 0, let path = call.string(at) else { break }
+                guard let raw = call.string(at) else { break }
+                let path = resolve(raw, handle: at == 1 ? call.args.first : nil, pid: pid)
+                guard call.result >= 0 else { break }
                 var o = ESEvent(kind: "open", process: process(pid))
                 o.filePath = path
                 o.time = time
@@ -84,8 +106,11 @@ public enum StraceLog {
                 }
             case "rename", "renameat", "renameat2":
                 guard call.result == 0 else { break }
-                let (from, to) = call.name == "rename" ? (call.string(0), call.string(1)) : (call.string(1), call.string(3))
-                guard let from, let to else { break }
+                let (rawFrom, rawTo) = call.name == "rename" ? (call.string(0), call.string(1)) : (call.string(1), call.string(3))
+                guard let rawFrom, let rawTo else { break }
+                let named = call.name != "rename"
+                let from = resolve(rawFrom, handle: named ? call.args.first : nil, pid: pid)
+                let to = resolve(rawTo, handle: named && call.args.count > 2 ? call.args[2] : nil, pid: pid)
                 var r = ESEvent(kind: "rename", process: process(pid))
                 r.sourcePath = from
                 r.filePath = to
@@ -132,11 +157,35 @@ public enum StraceLog {
         return nil
     }
 
+    /// The folder `-y` printed for a handle: `3</Users/chamber/Library>` or `AT_FDCWD</tmp>`.
+    static func handlePath(_ arg: String) -> String? {
+        guard let lt = arg.firstIndex(of: "<"), arg.hasSuffix(">") else { return nil }
+        let inner = String(arg[arg.index(after: lt)..<arg.index(before: arg.endIndex)])
+        guard inner.hasPrefix("/"), let path = cString("\"" + inner + "\"") else { return nil }
+        return path
+    }
+
+    /// `dir` + `rel`, with `.` and `..` worked out as text (nothing on this Mac is looked at).
+    static func joined(_ dir: String, _ rel: String) -> String {
+        var parts: [Substring] = []
+        for p in (dir + "/" + rel).split(separator: "/") {
+            if p == "." { continue }
+            if p == ".." {
+                if !parts.isEmpty { parts.removeLast() }
+                continue
+            }
+            parts.append(p)
+        }
+        return "/" + parts.joined(separator: "/")
+    }
+
     /// One syscall: `name(arg, arg, ...) = result [ERRNO (text)]`, arguments split at the top level.
     struct Call {
         var name: String
         var args: [String]
         var result: Int64
+        /// For a failed call: `ENOENT`, `ENOEXEC`, ...
+        var errno: String?
 
         init?(_ s: String) {
             guard let open = s.firstIndex(of: "("), let eq = s.range(of: ") = ", options: .backwards) else { return nil }
@@ -145,6 +194,7 @@ public enum StraceLog {
             let tail = s[eq.upperBound...]
             guard let r = Int64(tail.prefix { $0 == "-" || $0.isNumber }) else { return nil }
             result = r
+            errno = r < 0 ? tail.split(separator: " ").dropFirst().first.map(String.init) : nil
             args = Self.split(String(s[s.index(after: open)..<eq.lowerBound]))
         }
 

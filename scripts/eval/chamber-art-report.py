@@ -44,7 +44,8 @@ for tech, num, want, note in tests:
         result = "missed"
     counts[result] += 1
     detail = verdict or (text.strip().splitlines() or ["no output"])[-1][:120]
-    rows.append(f"| {tech} #{num} | {note} | `{want}` | {detail} | {', '.join(rules) or '-'} | **{result}** |")
+    cell = lambda s: s.replace("|", "\\|")
+    rows.append(f"| {tech} #{num} | {cell(note)} | `{want}` | {cell(detail)} | {', '.join(rules) or '-'} | **{result}** |")
 
 attacks = sum(1 for t in tests if t[2] not in ("-", "?"))
 quiet = sum(1 for t in tests if t[2] == "-")

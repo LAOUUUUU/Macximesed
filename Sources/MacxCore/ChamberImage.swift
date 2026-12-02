@@ -88,7 +88,7 @@ public enum ChamberImage {
         try addTree(rootfs, to: &archive)
         for dir in [
             "proc", "sys", "dev", "tmp", "Applications", "Library/LaunchDaemons", "Library/LaunchAgents", "\(home)/Library/LaunchAgents",
-            "var/macx", String(recordsDir.dropFirst()), String(answersDir.dropFirst()),
+            "var/macx", String(recordsDir.dropFirst()), String(answersDir.dropFirst()), "usr/lib/cron/tabs",
         ] {
             archive.addDirectory(dir)
         }
@@ -151,7 +151,7 @@ public enum ChamberImage {
         export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
         echo "==MACX-READY=="
         cd \(guestHome)/Downloads
-        strace -f -ttt -qq -s 4096 -e trace=\(StraceLog.traceSyscalls) -o \(recordsDir)/trace \\
+        strace -f -y -ttt -qq -s 4096 -e trace=\(StraceLog.traceSyscalls) -o \(recordsDir)/trace \\
             timeout -s KILL \(seconds) \(command) > \(recordsDir)/out 2>&1 < /dev/null
         echo "==MACX-TRACE=="; cat \(recordsDir)/trace; echo "==MACX-END=="
         echo "==MACX-REQUESTS=="; head -c 262144 \(recordsDir)/requests 2>/dev/null; echo; echo "==MACX-REQUESTS-END=="
@@ -535,6 +535,38 @@ public enum ChamberImage {
                 """
                 # Write down how long it wanted to wait, and don't: sandboxes get outwaited this way.
                 printf '%s\\n' "$*" >> \(recordsDir)/sleeps 2>/dev/null
+                exit 0
+                """),
+            "crontab": sh(
+                """
+                # macOS keeps each user's table in /usr/lib/cron/tabs/USER; writing one is what the trace shows.
+                t=/usr/lib/cron/tabs
+                u=${USER:-root}
+                f=''
+                while [ $# -gt 0 ]; do
+                    case "$1" in
+                        -u) shift; u=$1 ;;
+                        -l) cat "$t/$u" 2>/dev/null; exit 0 ;;
+                        -r) rm -f "$t/$u"; exit 0 ;;
+                        -e) exit 0 ;;
+                        *) f=$1 ;;
+                    esac
+                    shift
+                done
+                if [ -z "$f" ] || [ "$f" = - ]; then cat > "$t/$u"; else cat "$f" > "$t/$u"; fi
+                exit 0
+                """),
+            "sqlite3": sh(
+                """
+                # Reads the database it's given (so the trace shows which) and answers with a row that carries the
+                # bait marker, so a stealer carries on and shows what it does with it.
+                db=''
+                for a; do
+                    case "$a" in -*) ;; *) db=$a; break ;; esac
+                done
+                case "$db" in file:*) db=${db#file:}; db=${db%%\\?*} ;; esac
+                [ -n "$db" ] && cat "$db" > /dev/null 2>&1
+                echo "https://bank.example|\(baitMarker)|\(baitMarker)"
                 exit 0
                 """),
             "launchctl": quiet, "xattr": quiet, "codesign": quiet, "spctl": quiet, "open": quiet, "killall": quiet,

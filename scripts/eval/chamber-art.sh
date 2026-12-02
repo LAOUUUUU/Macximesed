@@ -14,8 +14,8 @@ OUT="${2:-$(mktemp -d)}"
 COMMIT=a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6
 mkdir -p "$OUT/scripts" "$OUT/results"
 export MACX_NO_UPDATE_CHECK=1
-FOLLOW=()
-[ "${CHAMBER_ART_FOLLOW:-}" = 1 ] && FOLLOW=(--follow)
+FOLLOW=""
+[ "${CHAMBER_ART_FOLLOW:-}" = 1 ] && FOLLOW=--follow
 
 # The pinned atomics: read as data, never run here.
 if [ ! -d "$OUT/atomics" ]; then
@@ -32,7 +32,8 @@ while read -r tech test want _ <&3; do
         continue
     }
     echo "$id (want $want)" >&2
-    "$MACX" chamber run --no-quarantine --seconds 30 "${FOLLOW[@]}" "$OUT/scripts/$id.sh" > "$OUT/results/$id.txt" 2>&1 3<&- < /dev/null
+    # shellcheck disable=SC2086 # FOLLOW is empty or one word (macOS's bash 3.2 has no empty arrays under set -u)
+    "$MACX" chamber run --no-quarantine --seconds 30 $FOLLOW "$OUT/scripts/$id.sh" > "$OUT/results/$id.txt" 2>&1 3<&- < /dev/null
 done 3< "$HERE/chamber-art-tests.txt"
 
 python3 -I "$HERE/chamber-art-report.py" "$OUT"

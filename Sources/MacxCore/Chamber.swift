@@ -94,8 +94,37 @@ public struct ChamberJudge: Sendable {
     ) -> ChamberReport {
         let parsed = ChamberLog.Parsed(events: events, skipped: skipped, truncated: truncated)
         let rules = WatchRules(home: guestHome, signatures: GuestSignatures(), feed: nil)
-        var tree: Set<Int> = samplePID.map { [$0] } ?? []
-        func inTree(_ pid: Int?) -> Bool { samplePID == nil || pid.map(tree.contains) == true }
+        // The sample's tree, from every parent link in the log: a subshell that only forks still links its children,
+        // and a forked child counts before it starts a program (a shell's redirection opens the file in the child).
+        var parentOf: [Int: Int] = [:]
+        for e in parsed.events {
+            for p in [e.process, e.target].compactMap({ $0 }) {
+                if let pid = p.pid, let ppid = p.ppid, pid != ppid { parentOf[pid] = ppid }
+            }
+        }
+        var member: [Int: Bool] = [:]
+        func inTree(_ pid: Int?) -> Bool {
+            guard let samplePID else { return true }
+            guard let pid else { return false }
+            var chain: [Int] = []
+            var cur = pid
+            var hit = false
+            for _ in 0..<256 {
+                if cur == samplePID {
+                    hit = true
+                    break
+                }
+                if let known = member[cur] {
+                    hit = known
+                    break
+                }
+                chain.append(cur)
+                guard let up = parentOf[cur] else { break }
+                cur = up
+            }
+            for c in chain { member[c] = hit }
+            return hit
+        }
 
         var alerts: [WatchAlert] = []
         var seen: Set<String> = []
@@ -109,18 +138,14 @@ public struct ChamberJudge: Sendable {
         var pipeFilter: [Int: (Date, String)] = [:]
         var quitAfterVMCheck = false
         var nextStage = NextStage(outputs: requests.compactMap(\.output), answers: answerTexts)
+        var decoded = DecodeThenRun()
 
         for e in parsed.events {
-            // Children join the tree as they start, and forked children before they start a program (a shell's
-            // redirection opens the file in the child, before its exec).
-            if e.kind == "exec", let t = e.target, let ppid = t.ppid, let pid = t.pid, tree.contains(ppid) || tree.contains(pid) {
-                tree.insert(pid)
-            }
-            if let p = e.process, let pid = p.pid, let ppid = p.ppid, tree.contains(ppid) { tree.insert(pid) }
             let actor = e.kind == "exec" ? (e.target ?? e.process) : e.process
             guard inTree(actor?.pid) || inTree(e.process?.pid) else { continue }
 
-            for a in rules.evaluate(e) {
+            // Installer's own sandbox: package scripts start their helpers from there.
+            for a in rules.evaluate(e) where !(a.rule == "exec-from-hidden-or-temp" && (a.detail ?? "").hasPrefix(ChamberPackage.sandbox)) {
                 keep(a)
                 if a.rule == CommandPattern.vmCheck.rawValue, vmCheckAt == nil { vmCheckAt = e.time ?? .distantPast }
             }
@@ -130,9 +155,14 @@ public struct ChamberJudge: Sendable {
                 let tool = (t.path as NSString).lastPathComponent
                 let line = e.args.joined(separator: " ")
                 let isQuery = ["system_profiler", "ioreg"].contains(tool) || (tool == "sysctl" && line.contains("hw.model"))
-                // Next to a hardware query, a bare "virtual" means the same.
+                // Next to a hardware query, a bare "virtual" means the same, and so does keeping what isn't a Mac
+                // (`sysctl -n hw.model | grep -v Mac`).
+                let notAMac =
+                    ["grep", "egrep"].contains(tool) && e.args.contains("-v")
+                    && line.range(of: #"\bmac"#, options: [.regularExpression, .caseInsensitive]) != nil
                 let namesVM =
-                    line.range(of: CommandPatterns.vmNames + #"|\bvirtual"#, options: [.regularExpression, .caseInsensitive]) != nil
+                    notAMac
+                    || line.range(of: CommandPatterns.vmNames + #"|\bvirtual"#, options: [.regularExpression, .caseInsensitive]) != nil
                 let when = e.time ?? .distantPast
                 if isQuery { pipeQuery[parent] = (when, line) }
                 if namesVM, !isQuery { pipeFilter[parent] = (when, line) }
@@ -148,6 +178,7 @@ public struct ChamberJudge: Sendable {
                 }
             }
             if let a = nextStage.see(e) { keep(a) }
+            if let a = decoded.see(e) { keep(a) }
             if e.kind == "exit", e.process?.pid == samplePID, let checked = vmCheckAt {
                 let gap = (e.time ?? .distantFuture).timeIntervalSince(checked)
                 if gap >= 0, gap <= quitWindow { quitAfterVMCheck = true }
@@ -223,6 +254,24 @@ public struct ChamberJudge: Sendable {
                     processPath: t.path)
             ]
         }
+        if ["create", "rename"].contains(e.kind), let path = e.filePath {
+            // Medium: developer-tool installers (nvm, rustup, Homebrew's hints) add a line too.
+            if isShellStartup(path, home: home) {
+                return [
+                    WatchAlert(
+                        rule: "changes-shell-startup", severity: .medium,
+                        title: "Changed a shell startup file (its commands run in every new Terminal window)", detail: path, pid: pid,
+                        processPath: who)
+                ]
+            }
+            if cronPlaces.contains(where: { path.hasPrefix($0) }) || path == "/etc/crontab" {
+                return [
+                    WatchAlert(
+                        rule: "new-cron-job", severity: .high, title: "Added a cron job (a command that runs on a schedule)", detail: path,
+                        pid: pid, processPath: who)
+                ]
+            }
+        }
         guard e.kind == "open", let path = e.filePath else { return [] }
         func alert(_ rule: String, _ sev: Severity, _ title: String) -> [WatchAlert] {
             [WatchAlert(rule: rule, severity: sev, title: title, detail: path, pid: pid, processPath: who)]
@@ -240,6 +289,63 @@ public struct ChamberJudge: Sendable {
             return alert("reads-wallet", .high, "Read crypto wallet files")
         }
         return []
+    }
+}
+
+extension ChamberJudge {
+    /// Where crontab keeps tables: macOS's, and the usual Linux places.
+    static let cronPlaces = ["/usr/lib/cron/tabs/", "/private/var/at/tabs/", "/var/at/tabs/", "/etc/cron.d/", "/var/spool/cron/"]
+
+    /// The files a shell reads at every start: the user's and the whole Mac's.
+    static func isShellStartup(_ path: String, home: String) -> Bool {
+        let name = (path as NSString).lastPathComponent
+        let dir = (path as NSString).deletingLastPathComponent
+        if dir == home { return PersistenceScanner.shellFiles.contains(name) }
+        return dir == "/etc" && ["zshrc", "zshenv", "zprofile", "zlogin", "profile", "bashrc"].contains(name)
+    }
+}
+
+/// Code decoded into a file that then runs (`base64 -d > /tmp/x; /tmp/x`): the decoder and the redirection are
+/// one process (the shell opens the file in the child that then starts base64), or base64 writes it itself (`-o`).
+struct DecodeThenRun {
+    var written: [Int: [String]] = [:]
+    var decoders: Set<Int> = []
+    var decoded: Set<String> = []
+    var reported = false
+
+    static func isDecoder(_ tool: String, _ args: [String]) -> Bool {
+        let rest = Set(args.dropFirst())
+        switch tool {
+        case "base64": return !rest.isDisjoint(with: ["-d", "-D", "--decode"])
+        case "openssl": return rest.contains("-d") && !rest.isDisjoint(with: ["base64", "-base64", "-a"])
+        case "b64decode", "uudecode": return true
+        default: return false
+        }
+    }
+
+    mutating func see(_ e: ESEvent) -> WatchAlert? {
+        guard !reported else { return nil }
+        let pid = e.kind == "exec" ? e.target?.pid : e.process?.pid
+        if e.kind == "create", let path = e.filePath, let pid {
+            if decoders.contains(pid) { decoded.insert(path) } else { written[pid, default: []].append(path) }
+        }
+        guard e.kind == "exec", let t = e.target, let pid else { return nil }
+        let tool = (t.path as NSString).lastPathComponent
+        if Self.isDecoder(tool, e.args) {
+            decoders.insert(pid)
+            decoded.formUnion(written[pid] ?? [])
+            return nil
+        }
+        var ran = decoded.contains(t.path) ? t.path : nil
+        if ran == nil, NextStage.isInterpreter(tool), case .file(let script) = NextStage.code(e.args) {
+            ran = decoded.first { NextStage.same($0, script) }
+        }
+        guard let ran else { return nil }
+        reported = true
+        let p = CommandPattern.base64ToShell
+        return WatchAlert(
+            rule: p.rawValue, severity: p.severity, title: p.title, detail: "decoded into \(ran), then ran it", pid: t.pid,
+            processPath: t.path)
     }
 }
 

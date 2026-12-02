@@ -701,3 +701,136 @@ enum StandIn {
         return Result(out: String(decoding: data, as: UTF8.self), status: p.terminationStatus)
     }
 }
+
+@Suite("Detonation chamber: what the first Atomic Red Team run missed")
+struct ChamberARTMissTests {
+    let judge = ChamberJudge(guestHome: URL(fileURLWithPath: ChamberImage.guestHome))
+
+    /// strace lines as the agent writes them (`-y` names each folder handle), from the sample (pid 365) on.
+    func rules(_ lines: [String]) -> [String] {
+        let head = #"365 1795494743.000000 execve("/bin/sh", ["/bin/sh", "./sample.sh"], 0x1 /* 1 var */) = 0"#
+        let parsed = StraceLog.parse(([head] + lines).joined(separator: "\n"))
+        return judge.judge(events: parsed.events, samplePID: 365).alerts.map(\.rule)
+    }
+
+    @Test func theAgentNamesFolderHandles() {
+        #expect(ChamberImage.initScript(command: "/bin/sh ./x", seconds: 30).contains("strace -f -y "))
+    }
+
+    @Test func pathsRelativeToAFolderHandleAreResolved() {
+        // ditto's tar walks ~/Library/Keychains with openat(dirfd, name).
+        let lines = [
+            #"365 1795494743.100000 openat(4</Users/chamber/Library/Keychains>, "login.keychain-db", O_RDONLY|O_LARGEFILE) = 5</Users/chamber/Library/Keychains/login.keychain-db>"#,
+            #"365 1795494743.200000 openat(AT_FDCWD</Users/chamber/Library>, "Cookies/Cookies.binarycookies", O_RDONLY) = 6</Users/chamber/Library/Cookies/Cookies.binarycookies>"#,
+        ]
+        let parsed = StraceLog.parse(lines.joined(separator: "\n"))
+        #expect(
+            parsed.events.compactMap(\.filePath) == [
+                "/Users/chamber/Library/Keychains/login.keychain-db", "/Users/chamber/Library/Cookies/Cookies.binarycookies",
+            ])
+        #expect(StraceLog.parse(#"365 1.5 openat(AT_FDCWD</a/b>, "../c/./d", O_RDONLY) = 3</a/c/d>"#).events.first?.filePath == "/a/c/d")
+        #expect(Set(rules(lines)).isSuperset(of: ["reads-keychain", "reads-browser-data"]))
+    }
+
+    @Test func subshellsWithoutAProgramStayInTheTree() {
+        // `if (ioreg -l | grep … | grep -iE 'VirtualBox|…')`: the subshell (366) only forks.
+        let lines = [
+            #"365 1795494743.100000 clone(child_stack=NULL, flags=SIGCHLD) = 366"#,
+            #"366 1795494743.110000 clone(child_stack=NULL, flags=SIGCHLD) = 367"#,
+            #"366 1795494743.110000 clone(child_stack=NULL, flags=SIGCHLD) = 368"#,
+            #"367 1795494743.120000 execve("/usr/sbin/ioreg", ["ioreg", "-l"], 0x1 /* 1 var */) = 0"#,
+            #"368 1795494743.120000 execve("/bin/grep", ["grep", "-iE", "Oracle|VirtualBox|VMWare|Parallels"], 0x1 /* 1 var */) = 0"#,
+        ]
+        #expect(rules(lines).contains("vm-check"))
+    }
+
+    @Test func aModelQueryFilteredForNotAMacIsAVMCheck() {
+        let lines = [
+            #"365 1795494743.100000 clone(child_stack=NULL, flags=SIGCHLD) = 366"#,
+            #"366 1795494743.110000 clone(child_stack=NULL, flags=SIGCHLD) = 367"#,
+            #"366 1795494743.110000 clone(child_stack=NULL, flags=SIGCHLD) = 368"#,
+            #"367 1795494743.120000 execve("/usr/sbin/sysctl", ["sysctl", "-n", "hw.model"], 0x1 /* 1 var */) = 0"#,
+            #"368 1795494743.120000 execve("/bin/grep", ["grep", "-v", "Mac"], 0x1 /* 1 var */) = 0"#,
+        ]
+        #expect(rules(lines).contains("vm-check"))
+        // Looking for a Mac model without -v is ordinary.
+        let plain = lines.dropLast() + [#"368 1795494743.120000 execve("/bin/grep", ["grep", "MacBook"], 0x1 /* 1 var */) = 0"#]
+        #expect(!rules(Array(plain)).contains("vm-check"))
+    }
+
+    @Test func shellStartupFilesAndCronJobsArePersistence() {
+        #expect(
+            rules([
+                #"365 1795494743.1 openat(AT_FDCWD</Users/chamber/Downloads>, "/Users/chamber/.bash_profile", O_WRONLY|O_CREAT|O_APPEND, 0666) = 3"#
+            ]).contains("changes-shell-startup"))
+        #expect(
+            rules([#"365 1795494743.1 openat(AT_FDCWD</>, "/etc/zshrc", O_WRONLY|O_CREAT|O_TRUNC, 0644) = 3"#]).contains(
+                "changes-shell-startup"))
+        #expect(
+            rules([#"365 1795494743.1 openat(AT_FDCWD</>, "/usr/lib/cron/tabs/chamber", O_WRONLY|O_CREAT|O_TRUNC, 0600) = 3"#]).contains(
+                "new-cron-job"))
+        // Reading them is fine.
+        #expect(rules([#"365 1795494743.1 openat(AT_FDCWD</>, "/Users/chamber/.zshrc", O_RDONLY) = 3"#]).isEmpty)
+        // Developer-tool installers (nvm, rustup) add a line to ~/.zshrc and download with curl | sh: together that's
+        // "Be careful", not "DON'T OPEN THIS".
+        let installer = judge.judge(
+            events: StraceLog.parse(
+                [
+                    #"365 1795494743.0 execve("/bin/sh", ["/bin/sh", "./install.sh"], 0x1 /* 1 var */) = 0"#,
+                    #"365 1795494743.1 clone(child_stack=NULL, flags=SIGCHLD) = 366"#,
+                    #"365 1795494743.1 clone(child_stack=NULL, flags=SIGCHLD) = 367"#,
+                    #"366 1795494743.2 execve("/usr/bin/curl", ["curl", "-fsSL", "https://example.invalid/tool.sh"], 0x1 /* 1 var */) = 0"#,
+                    #"367 1795494743.2 execve("/bin/sh", ["sh"], 0x1 /* 1 var */) = 0"#,
+                    #"365 1795494743.3 openat(AT_FDCWD</>, "/Users/chamber/.zshrc", O_WRONLY|O_CREAT|O_APPEND, 0666) = 3"#,
+                ].joined(separator: "\n")
+            ).events, samplePID: 365)
+        #expect(Set(installer.alerts.map(\.rule)).isSuperset(of: ["downloads-next-stage", "changes-shell-startup"]))
+        #expect(installer.verdict == .caution)
+    }
+
+    @Test func crontabAndSqliteStandInsDoTheirJob() throws {
+        let tmp = try TempDir()
+        let cron = try #require(ChamberImage.standIns["crontab"])
+        #expect(cron.contains("/usr/lib/cron/tabs"))
+        let sqlite = try #require(ChamberImage.standIns["sqlite3"])
+        #expect(sqlite.contains("file:"))  // sqlite3 "file:…Login Data?immutable=1" reads the file
+        let db = try tmp.file("Login Data", "data")
+        let r = try StandIn.run("sqlite3", ["file:\(db.path)?immutable=1", "SELECT origin_url FROM logins;"], records: tmp.url)
+        #expect(r.out.contains(ChamberImage.baitMarker))
+    }
+
+    @Test func decodingIntoAFileAndRunningItIsCaught() {
+        // T1027: `cat encoded | base64 -d > /tmp/art.sh; chmod +x /tmp/art.sh; /tmp/art.sh` (no #! line: ENOEXEC, and
+        // the shell runs it itself).
+        let lines = [
+            #"365 1795494743.100000 clone(child_stack=NULL, flags=SIGCHLD) = 366"#,
+            #"366 1795494743.110000 openat(AT_FDCWD</Users/chamber/Downloads>, "/tmp/art.sh", O_WRONLY|O_CREAT|O_TRUNC|O_LARGEFILE, 0666) = 3</tmp/art.sh>"#,
+            #"366 1795494743.120000 execve("/bin/base64", ["base64", "-d"], 0x1 /* 1 var */) = 0"#,
+            #"365 1795494743.300000 clone(child_stack=NULL, flags=SIGCHLD) = 367"#,
+            #"367 1795494743.310000 execve("/tmp/art.sh", ["/tmp/art.sh"], 0x1 /* 1 var */) = -1 ENOEXEC (Exec format error)"#,
+        ]
+        let r = rules(lines)
+        #expect(r.contains("base64-to-shell"))
+        #expect(r.contains("exec-from-hidden-or-temp"))
+        // Handing a temp script to an interpreter is ordinary (T1059.004 #1 stays quiet).
+        #expect(
+            !rules([
+                #"365 1795494743.1 clone(child_stack=NULL, flags=SIGCHLD) = 366"#,
+                #"366 1795494743.2 execve("/bin/sh", ["sh", "/tmp/art.sh"], 0x1 /* 1 var */) = 0"#,
+            ]).contains("exec-from-hidden-or-temp"))
+        // Installer's own sandbox isn't suspicious.
+        #expect(
+            !rules([#"365 1795494743.1 execve("/private/tmp/PKInstallSandbox.macx/Scripts/x/helper", ["./helper"], 0x1 /* 1 var */) = 0"#])
+                .contains("exec-from-hidden-or-temp"))
+    }
+
+    @Test func aRelativeProgramIsResolvedFromTheWorkingFolder() {
+        let lines = [
+            #"365 1795494743.100000 openat(AT_FDCWD</tmp>, "x", O_RDONLY) = -1 ENOENT (No such file or directory)"#,
+            #"365 1795494743.200000 clone(child_stack=NULL, flags=SIGCHLD) = 366"#,
+            #"366 1795494743.300000 execve("./helper", ["./helper"], 0x1 /* 1 var */) = 0"#,
+        ]
+        let parsed = StraceLog.parse(lines.joined(separator: "\n"))
+        #expect(parsed.events.first { $0.kind == "exec" }?.target?.path == "/tmp/helper")
+    }
+}
