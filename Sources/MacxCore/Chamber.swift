@@ -90,7 +90,7 @@ public struct ChamberJudge: Sendable {
     /// and sleep stand-ins wrote down.
     public func judge(
         events: [ESEvent], samplePID: Int?, skipped: Int = 0, truncated: Bool = false, requests: [ChamberRequest] = [],
-        sleeps: [Double] = []
+        sleeps: [Double] = [], answerTexts: Set<String> = []
     ) -> ChamberReport {
         let parsed = ChamberLog.Parsed(events: events, skipped: skipped, truncated: truncated)
         let rules = WatchRules(home: guestHome, signatures: GuestSignatures(), feed: nil)
@@ -108,6 +108,7 @@ public struct ChamberJudge: Sendable {
         var pipeQuery: [Int: (Date, String)] = [:]
         var pipeFilter: [Int: (Date, String)] = [:]
         var quitAfterVMCheck = false
+        var nextStage = NextStage(outputs: requests.compactMap(\.output), answers: answerTexts)
 
         for e in parsed.events {
             // Children join the tree as they start.
@@ -144,6 +145,7 @@ public struct ChamberJudge: Sendable {
                     pipeFilter[parent] = nil
                 }
             }
+            if let a = nextStage.see(e) { keep(a) }
             if e.kind == "exit", e.process?.pid == samplePID, let checked = vmCheckAt {
                 let gap = (e.time ?? .distantFuture).timeIntervalSince(checked)
                 if gap >= 0, gap <= quitWindow { quitAfterVMCheck = true }
@@ -157,8 +159,12 @@ public struct ChamberJudge: Sendable {
                     title: "Checked for a virtual machine and quit (it may hide what it does on a real Mac)", detail: nil,
                     pid: samplePID, processPath: nil))
         }
-        alerts.sort { $0.severity > $1.severity }
+        return Self.conclude(alerts: alerts, skipped: parsed.skipped, truncated: parsed.truncated)
+    }
 
+    /// The verdict and its wording for a set of alerts (one round, or several merged).
+    public static func conclude(alerts unsorted: [WatchAlert], skipped: Int, truncated: Bool) -> ChamberReport {
+        let alerts = unsorted.sorted { $0.severity > $1.severity }
         let highs = Set(alerts.filter { $0.severity == .high }.map(\.rule))
         let verdict: ChamberVerdict =
             alerts.contains { $0.severity == .critical } || highs.count >= 2
@@ -171,13 +177,24 @@ public struct ChamberJudge: Sendable {
             summary =
                 "Nothing suspicious happened in the chamber. That's not the same as safe: malware can wait longer than the run, wait for a click or a password, or notice it's in a virtual machine and stay quiet."
         }
-        if quitAfterVMCheck {
+        if alerts.contains(where: { $0.rule == "vm-check-then-quit" }) {
             summary += " It checked whether it was in a virtual machine and then quit, so it may behave differently on your Mac."
         }
-        if parsed.truncated || parsed.skipped > 0 {
-            summary += " (\(parsed.skipped) unreadable log lines skipped\(parsed.truncated ? ", log cut off at the size limit" : "").)"
+        if truncated || skipped > 0 {
+            summary += " (\(skipped) unreadable log lines skipped\(truncated ? ", log cut off at the size limit" : "").)"
         }
-        return ChamberReport(verdict: verdict, alerts: alerts, summary: summary, skipped: parsed.skipped, truncated: parsed.truncated)
+        return ChamberReport(verdict: verdict, alerts: alerts, summary: summary, skipped: skipped, truncated: truncated)
+    }
+
+    /// Several rounds of one sample (`--follow`) as one report: every different alert once, plus `extra`.
+    public static func merge(_ reports: [ChamberReport], extra: [WatchAlert] = []) -> ChamberReport {
+        var seen: Set<String> = []
+        var alerts: [WatchAlert] = []
+        for a in reports.flatMap(\.alerts) + extra {
+            let key = a.rule.hasPrefix("reads-") ? a.rule : "\(a.rule)|\(a.detail ?? "")"
+            if seen.insert(key).inserted { alerts.append(a) }
+        }
+        return conclude(alerts: alerts, skipped: reports.reduce(0) { $0 + $1.skipped }, truncated: reports.contains { $0.truncated })
     }
 
     /// What a stealer reads: keychains, browser password and cookie stores, wallets.

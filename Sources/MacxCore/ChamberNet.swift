@@ -1,9 +1,8 @@
-import CryptoKit
 import Foundation
 
 // Detonation chamber, phase 2 (research/detonation-chamber/PHASE2.md): the fake internet, skipped sleeps and the
 // verdict rules that read what the stand-ins recorded. The guest still has no network device: the stand-ins write
-// what a script asked for to /tmp/macx-requests and /tmp/macx-sleeps, and the agent prints those after the trace.
+// what a script asked for to ChamberImage.recordsDir (requests, sleeps), and the agent prints those after the trace.
 
 /// One request a script made through a stand-in (`curl`, `wget`, `nscurl`). Read from the guest, so untrusted.
 public struct ChamberRequest: Sendable, Equatable {
@@ -12,47 +11,67 @@ public struct ChamberRequest: Sendable, Equatable {
     public var url: String
     /// Files it tried to send (`-d @file`, `-F x=@file`, `--data-binary @file`, `-T file`), as guest paths.
     public var uploads: [String]
-    /// Where it saved the answer (`-o file`, `-O file`), if anywhere.
+    /// Where it saved the answer (`-o file`, `-O`, wget's default name), if anywhere; nil for the screen or a pipe.
     public var output: String?
+    /// What the stand-in found in what it would send: "canary" (the password the fake dialog typed) and "bait"
+    /// (the content of a bait file, also inside an uncompressed copy).
+    public var carries: Set<String>
 
-    public init(tool: String, method: String, url: String, uploads: [String] = [], output: String? = nil) {
+    public init(
+        tool: String, method: String, url: String, uploads: [String] = [], output: String? = nil, carries: Set<String> = []
+    ) {
         self.tool = tool
         self.method = method
         self.url = url
         self.uploads = uploads
         self.output = output
+        self.carries = carries
     }
 
     public static let maxLines = 500
 
-    /// The stand-ins' log: one request per line, tab-separated: tool, method, url, output, then upload paths.
-    /// Lines that don't fit are skipped, and the URL must be http(s).
+    /// The stand-ins' log: one request per line, tab-separated: tool, method, url, output ("-" for the screen),
+    /// what the body carried (comma-separated), then the files it would send. Lines that don't fit are skipped, and
+    /// the URL must be http(s).
     public static func parse(_ text: String) -> [ChamberRequest] {
-        text.split(separator: "\n").prefix(maxLines).compactMap { line in
+        text.split(whereSeparator: \.isNewline).prefix(maxLines).compactMap { line in
             let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             guard f.count >= 4, ["curl", "wget", "nscurl"].contains(f[0]), f[2].count <= 2048,
                 let u = URL(string: f[2]), ["http", "https"].contains(u.scheme?.lowercased() ?? "")
             else { return nil }
+            let carries = f.count > 4 ? Set(f[4].split(separator: ",").map(String.init)).intersection(["canary", "bait"]) : []
             return ChamberRequest(
-                tool: f[0], method: f[1].isEmpty ? "GET" : f[1].uppercased(), url: f[2], uploads: f.dropFirst(4).filter { !$0.isEmpty },
-                output: f[3].isEmpty ? nil : f[3])
+                tool: f[0], method: f[1].isEmpty ? "GET" : f[1].uppercased(), url: f[2],
+                uploads: f.dropFirst(5).filter { !$0.isEmpty }.map { String($0.prefix(1024)) },
+                output: f[3].isEmpty || f[3] == "-" ? nil : String(f[3].prefix(1024)), carries: carries)
         }
     }
 }
 
-/// Answers the host fetched for `--follow`, baked into the next round's image. The stand-ins look an answer up
-/// by the SHA-256 of its URL.
+/// Answers the host fetched for `--follow`, baked into the next round's image. In the guest they're numbered
+/// files in `ChamberImage.answersDir` with an `index` of "number<TAB>url" lines, which the stand-ins read with
+/// the shell alone.
 public struct ChamberAnswers: Sendable, Equatable {
     public static let maxURLs = 10
     public static let maxBytesPerURL = 5_000_000
     public static let maxRounds = 3
-    public static let guestFolder = "var/macx/answers"
 
     public private(set) var bodies: [String: Data] = [:]
 
     public init() {}
 
-    public static func key(_ url: String) -> String { SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined() }
+    /// The files for the guest: `index` and one numbered file per answer, in URL order.
+    public func guestFiles() -> [(name: String, data: Data)] {
+        let urls = bodies.keys.filter { !$0.contains("\t") && !$0.contains("\n") && !$0.contains("\r") }.sorted()
+        guard !urls.isEmpty else { return [] }
+        var index = ""
+        var out: [(String, Data)] = []
+        for (i, url) in urls.enumerated() {
+            index += "\(i + 1)\t\(url)\n"
+            out.append(("\(i + 1)", bodies[url] ?? Data()))
+        }
+        return [("index", Data(index.utf8))] + out
+    }
 
     /// False when the limits are reached: the answer isn't kept.
     @discardableResult
@@ -146,8 +165,15 @@ extension ChamberJudge {
                     WatchAlert(
                         rule: "uploads-stolen-data", severity: .critical, title: "Tried to upload your passwords, cookies or wallet",
                         detail: "\(stolen.joined(separator: ", ")) to \(r.url)", pid: nil, processPath: r.tool))
+            } else if r.carries.contains("bait") {
+                let what = r.uploads.isEmpty ? "" : r.uploads.joined(separator: ", ") + " "
+                out.append(
+                    WatchAlert(
+                        rule: "uploads-stolen-data", severity: .critical,
+                        title: "Tried to upload a copy of your passwords, cookies or wallet",
+                        detail: "\(what)to \(r.url)", pid: nil, processPath: r.tool))
             }
-            if r.url.contains(canary) {
+            if r.url.contains(canary) || r.carries.contains("canary") {
                 out.append(
                     WatchAlert(
                         rule: "uploads-stolen-data", severity: .critical, title: "Tried to send the password it was given",
@@ -169,12 +195,109 @@ extension ChamberJudge {
 
     /// A bait file the chamber plants for stealers: keychain, browser data or wallet.
     static func isBait(_ path: String, home: String) -> Bool {
-        let keychain = path.hasPrefix(home + "/Library/Keychains/")
-        return keychain
-            || ChamberImage.bait.keys.contains { key in
-                let full = "/" + key
-                return path == full && (full.contains("/Application Support/") || full.contains("/Cookies/"))
-                    && !full.hasSuffix("notes.txt") && !full.hasSuffix("todo.txt")
+        path.hasPrefix(home + "/Library/Keychains/") || ChamberImage.bait.keys.contains { "/" + $0 == path }
+    }
+}
+
+/// `downloads-next-stage`: something the script downloaded was then run. Three shapes, all in the sample's tree:
+/// - a saved download started by path, or handed to an interpreter as its script;
+/// - a download piped into an interpreter reading its code from standard input (`curl … | sh`): a download tool
+///   and such an interpreter started by the same parent within 2 s of each other;
+/// - `sh -c "$(curl …)"`: an interpreter's `-c` code is empty (nothing was answered) or is exactly an answer the
+///   host fetched, started by the download's parent within 2 s.
+struct NextStage {
+    static let window: TimeInterval = 2
+    static let interpreters: Set<String> = ["sh", "bash", "zsh", "dash", "ash", "ksh", "perl", "ruby", "node", "osascript"]
+
+    var outputs: [String]
+    var answers: Set<String>
+    /// Download tools by parent: when and what.
+    var downloads: [Int: [(Date, String)]] = [:]
+    /// Interpreters fed by standard input or by an empty or answered `-c`, by parent.
+    var fed: [Int: [(Date, String)]] = [:]
+    var reported = false
+
+    init(outputs: [String], answers: Set<String>) {
+        self.outputs = outputs
+        self.answers = Set(answers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+    }
+
+    static func isInterpreter(_ tool: String) -> Bool {
+        interpreters.contains(tool) || tool == "python" || tool.hasPrefix("python3")
+    }
+
+    mutating func see(_ e: ESEvent) -> WatchAlert? {
+        guard !reported, e.kind == "exec", let t = e.target else { return nil }
+        let tool = (t.path as NSString).lastPathComponent
+        let when = e.time ?? .distantPast
+        // A saved download run by path or as an interpreter's script.
+        if let out = outputs.first(where: { Self.same($0, t.path) }) {
+            return report("Saved \(out), then ran it", t)
+        }
+        if Self.isInterpreter(tool), case .file(let script) = Self.code(e.args), let out = outputs.first(where: { Self.same($0, script) }) {
+            return report("Saved \(out), then ran it with \(tool)", t)
+        }
+        guard let parent = t.ppid else { return nil }
+        if ["curl", "wget", "nscurl"].contains(tool) {
+            let url = e.args.dropFirst().first { $0.contains("://") || $0.contains(".") && !$0.hasPrefix("-") } ?? tool
+            downloads[parent, default: []].append((when, url))
+            if let f = fed[parent]?.first(where: { abs($0.0.timeIntervalSince(when)) <= Self.window }) {
+                return report("\(url) → \(f.1)", t)
             }
+        } else if Self.isInterpreter(tool), let how = feeding(tool, e.args) {
+            fed[parent, default: []].append((when, how))
+            if let d = downloads[parent]?.first(where: { abs($0.0.timeIntervalSince(when)) <= Self.window }) {
+                return report("\(d.1) → \(how)", t)
+            }
+        }
+        return nil
+    }
+
+    mutating func report(_ detail: String, _ t: ESProcessInfo) -> WatchAlert {
+        reported = true
+        return WatchAlert(
+            rule: "downloads-next-stage", severity: .high, title: "Downloaded code and ran it (its next stage)", detail: detail, pid: t.pid,
+            processPath: t.path)
+    }
+
+    /// How an interpreter gets code a download could have given it: standard input, or a `-c` that is empty or an answer.
+    func feeding(_ tool: String, _ args: [String]) -> String? {
+        switch Self.code(args) {
+        case .stdin: return "\(tool) reading it from the pipe"
+        case .inline(let code):
+            let c = code.trimmingCharacters(in: .whitespacesAndNewlines)
+            return c.isEmpty || answers.contains(c) ? "\(tool) -c (the download's text)" : nil
+        case .file: return nil
+        }
+    }
+
+    enum Code: Equatable {
+        case stdin
+        case file(String)
+        case inline(String)
+    }
+
+    /// Where an interpreter takes its code from: standard input (`sh`, `sh -s`, `bash -`, `python3 -`), a script
+    /// file, or the command line (`-c`, `-e`; python's `-m` module counts as inline too).
+    static func code(_ args: [String]) -> Code {
+        var rest = args.dropFirst()[...]
+        while let a = rest.first {
+            rest = rest.dropFirst()
+            switch a {
+            case "-s", "-": return .stdin
+            case "--": return rest.first.map { .file($0) } ?? .stdin
+            case "-c", "-e", "-E", "-m": return .inline(rest.first ?? "")
+            case "-o", "-O", "+o", "+O", "-W", "-X": rest = rest.dropFirst()  // options with a value
+            default: if !a.hasPrefix("-") && !a.hasPrefix("+") { return .file(a) }
+            }
+        }
+        return .stdin
+    }
+
+    /// The same file: equal paths, or a relative path that ends the saved one.
+    static func same(_ saved: String, _ path: String) -> Bool {
+        if path.hasPrefix("/") { return path == saved }
+        let rel = path.hasPrefix("./") ? String(path.dropFirst(2)) : path
+        return !rel.isEmpty && saved.hasSuffix("/" + rel)
     }
 }

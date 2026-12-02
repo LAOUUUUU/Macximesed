@@ -82,7 +82,6 @@ struct Chamber: ParsableCommand {
         func run() throws {
             setvbuf(stdout, nil, _IOLBF, 0)
             guard (5...300).contains(seconds) else { throw UserError("--seconds must be between 5 and 300.") }
-            if follow { throw UserError(ChamberPhase2Error.notBuiltYet("--follow").description) }
             if (file as NSString).pathExtension.lowercased() == "pkg" {
                 throw UserError(
                     ChamberPhase2Error.notBuiltYet("Running a package's install scripts").description + " Meanwhile: macx check \(file)")
@@ -90,9 +89,19 @@ struct Chamber: ParsableCommand {
             let url = URL(fileURLWithPath: (file as NSString).expandingTildeInPath)
             if let pinned = try? ChamberSample(pinning: url) { print("\(url.lastPathComponent)  SHA-256 \(pinned.sha256)") }
             if ChamberSession.isSetUp() { print("Running it in the chamber (no network, \(seconds) s at most)...") }
+            if follow {
+                print(
+                    "--follow: what it downloads is fetched on this Mac (read only, no cookies, like guard inspect) and run again in the chamber, \(ChamberAnswers.maxRounds) rounds and \(ChamberAnswers.maxURLs) web addresses at most. Those servers see a request from your IP."
+                )
+            }
             let outcome: ChamberSession.Outcome
             do {
-                outcome = try ChamberSession.run(url, seconds: seconds)
+                outcome = try ChamberSession.run(url, seconds: seconds, follow: follow ? ChamberFollow() : nil) { stage in
+                    switch stage {
+                    case .fetching, .rerunning: print("  \(stage.label)...")
+                    default: break
+                    }
+                }
             } catch let p as ChamberSession.Problem {
                 switch p {
                 case .knownMalware:
@@ -103,8 +112,8 @@ struct Chamber: ParsableCommand {
                 default: throw UserError(p.description)
                 }
             }
-            let (sample, report, run) = (outcome.sample, outcome.report, outcome.run)
-            Self.show(report, run: run)
+            let (sample, report) = (outcome.sample, outcome.report)
+            Self.show(outcome)
 
             guard report.verdict != .nothingSeen, !noQuarantine else {
                 if report.verdict == .dangerous { throw ExitCode(2) }
@@ -119,15 +128,30 @@ struct Chamber: ParsableCommand {
             if report.verdict == .dangerous { throw ExitCode(2) }
         }
 
-        static func show(_ r: ChamberReport, run: ChamberVM.Run) {
+        static func show(_ o: ChamberSession.Outcome) {
+            let (r, run) = (o.report, o.run)
+            let rounds = o.rounds > 1 ? ", \(o.rounds) rounds" : ""
             Swift.print(
-                "\nVerdict: \(r.verdict.label)  (\(String(format: "%.1f", run.seconds)) s\(run.stoppedByTimeLimit ? ", stopped at the time limit" : ""))"
+                "\nVerdict: \(r.verdict.label)  (\(String(format: "%.1f", run.seconds)) s\(rounds)\(run.stoppedByTimeLimit ? ", stopped at the time limit" : ""))"
             )
             for a in r.alerts {
                 Swift.print("  \(a.severity.label.padding(toLength: 8, withPad: " ", startingAt: 0)) \(a.title)  [\(a.rule)]")
                 if let d = a.detail, !d.isEmpty { Swift.print("           \(d.prefix(200))") }
             }
             Swift.print("\n\(r.summary)")
+            if !o.fetched.isEmpty {
+                Swift.print("\nFetched for --follow (each server that answered saw a request from your IP):")
+                for f in o.fetched {
+                    if let e = f.error {
+                        Swift.print("  \(f.url)\n      \(e)")
+                        continue
+                    }
+                    var facts = ["\(f.bytes / 1000) KB", "SHA-256 \(f.sha256?.prefix(16) ?? "")…"]
+                    if let name = f.knownMalware { facts.append("known malware: \(name)") }
+                    if let v = f.checkVerdict { facts.append("file check: \(v.rawValue)") }
+                    Swift.print("  \(f.url)\(f.finalURL.map { " → \($0)" } ?? "")\n      \(facts.joined(separator: ", "))")
+                }
+            }
             let out = run.console.output.split(separator: "\n").prefix(8)
             if !out.isEmpty {
                 Swift.print("\nWhat it printed (first lines):")

@@ -31,6 +31,10 @@ public enum ChamberSession {
         case booting
         case running(limit: Int)
         case judging
+        /// `--follow`: fetching what the script asked for, on this Mac, read only.
+        case fetching(count: Int)
+        /// `--follow`: the next round, with what was fetched inside.
+        case rerunning(round: Int)
 
         public var label: String {
             switch self {
@@ -39,6 +43,8 @@ public enum ChamberSession {
             case .booting: "Starting the VM (no network)"
             case .running(let limit): "Running the script (\(limit) s at most)"
             case .judging: "Reading what it did"
+            case .fetching(let n): "Fetching what it downloads (\(n) web address\(n == 1 ? "" : "es"), read only)"
+            case .rerunning(let round): "Running it again with what it downloaded (round \(round) of \(ChamberAnswers.maxRounds))"
             }
         }
     }
@@ -46,7 +52,11 @@ public enum ChamberSession {
     public struct Outcome: Sendable {
         public var sample: ChamberSample
         public var report: ChamberReport
+        /// The last round's run (with `--follow`, the one with the most of its stages inside).
         public var run: ChamberVM.Run
+        public var rounds: Int = 1
+        /// What `--follow` fetched: each server that answered saw a request from this Mac.
+        public var fetched: [ChamberFetch] = []
     }
 
     /// Whether the chamber can take this file at all: a script it has an interpreter for.
@@ -68,22 +78,47 @@ public enum ChamberSession {
         return store.isInstalled(for: manifest)
     }
 
+    /// `follow`: fetch what the script asks for between rounds (`macx chamber run --follow`); nil never fetches.
     public static func run(
         _ url: URL, seconds: Int = 60, store: ChamberStore = ChamberStore(), feed: HashLookup? = HashFeed.loadCached(),
-        progress: @escaping @Sendable (Stage) -> Void = { _ in }
+        follow: ChamberFollow? = nil, progress: @escaping @Sendable (Stage) -> Void = { _ in }
     ) throws -> Outcome {
         guard isSetUp(store: store) else { throw Problem.notSetUp }
         progress(.preparing)
         let sample: ChamberSample
         do { sample = try ChamberSample(pinning: url) } catch { throw Problem.unreadable }
         if let feed, let name = try? feed.lookup(sha256: sample.sha256) { throw Problem.knownMalware(name) }
-        let image: Data
-        progress(.building)
-        do {
-            image = try ChamberImage.build(rootfs: store.rootfs, sample: sample, seconds: seconds)
-        } catch let p as ChamberImage.Problem {
-            throw Problem.cantRun(p.description)
+        let judge = ChamberJudge(guestHome: URL(fileURLWithPath: ChamberImage.guestHome))
+        let onFetch: (Int) -> Void = { progress(.fetching(count: $0)) }
+        let result = try ChamberRounds.run(follow: follow, onFetch: onFetch) { answers, round in
+            progress(round == 1 ? .building : .rerunning(round: round))
+            let image: Data
+            do {
+                image = try ChamberImage.build(rootfs: store.rootfs, sample: sample, seconds: seconds, answers: answers)
+            } catch let p as ChamberImage.Problem {
+                throw Problem.cantRun(p.description)
+            }
+            let run = try boot(store: store, image: image, seconds: seconds, progress: progress)
+            progress(.judging)
+            let parsed = StraceLog.parse(run.console.trace)
+            let requests = ChamberRequest.parse(run.console.requests)
+            let report = judge.judge(
+                events: parsed.events, samplePID: parsed.events.first?.process?.pid, skipped: parsed.skipped,
+                truncated: !run.console.complete, requests: requests, sleeps: ChamberSleeps.parse(run.console.sleeps),
+                answerTexts: answers.texts)
+            return ChamberRound(report: report, requests: requests, output: run.console.output, seconds: run.seconds, run: run)
         }
+        var report = result.report
+        if report.verdict == .nothingSeen, ["python3", "perl"].contains(Self.interpreter(of: sample.url)) {
+            report.summary += " Python's and Perl's own waits aren't skipped yet, so a long one can outlast the run."
+        }
+        guard let last = result.rounds.last?.run else { throw Problem.didNotStart(seconds: 0) }
+        return Outcome(sample: sample, report: report, run: last, rounds: result.rounds.count, fetched: result.fetched)
+    }
+
+    /// One boot of the VM, until the agent powers off or the time limit passes.
+    static func boot(store: ChamberStore, image: Data, seconds: Int, progress: @escaping @Sendable (Stage) -> Void) throws -> ChamberVM.Run
+    {
         let run: ChamberVM.Run
         do {
             progress(.booting)
@@ -94,15 +129,6 @@ public enum ChamberSession {
             throw Problem.vm(p.description)
         }
         guard run.console.ready else { throw Problem.didNotStart(seconds: Int(run.seconds)) }
-        progress(.judging)
-        let parsed = StraceLog.parse(run.console.trace)
-        var report = ChamberJudge(guestHome: URL(fileURLWithPath: ChamberImage.guestHome)).judge(
-            events: parsed.events, samplePID: parsed.events.first?.process?.pid, skipped: parsed.skipped,
-            truncated: !run.console.complete, requests: ChamberRequest.parse(run.console.requests),
-            sleeps: ChamberSleeps.parse(run.console.sleeps))
-        if report.verdict == .nothingSeen, ["python3", "perl"].contains(Self.interpreter(of: sample.url)) {
-            report.summary += " Python's and Perl's own waits aren't skipped yet, so a long one can outlast the run."
-        }
-        return Outcome(sample: sample, report: report, run: run)
+        return run
     }
 }

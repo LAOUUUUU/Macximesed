@@ -67,7 +67,7 @@ public enum ChamberImage {
         return cleaned.isEmpty || cleaned == "." || cleaned == ".." ? "sample" : String(cleaned)
     }
 
-    public static func build(rootfs: URL, sample: ChamberSample, seconds: Int) throws -> Data {
+    public static func build(rootfs: URL, sample: ChamberSample, seconds: Int, answers: ChamberAnswers = ChamberAnswers()) throws -> Data {
         try sample.verifyUnchanged()
         let data = try Data(contentsOf: sample.url)
         guard case .script(let interpreter) = try kind(of: data, name: sample.url.lastPathComponent) else {
@@ -81,7 +81,8 @@ public enum ChamberImage {
         ] {
             archive.addDirectory(dir)
         }
-        for (path, body) in bait { archive.addFile(path, data: Data(body.utf8)) }
+        for (path, body) in bait.merging(decoys, uniquingKeysWith: { a, _ in a }) { archive.addFile(path, data: Data(body.utf8)) }
+        for (name, body) in answers.guestFiles() { archive.addFile("\(answersDir.dropFirst())/\(name)", data: body) }
         for (name, script) in standIns {
             for dir in standInPaths(name) { archive.addFile("\(dir)/\(name)", data: Data(script.utf8), mode: 0o755) }
         }
@@ -141,23 +142,306 @@ public enum ChamberImage {
         """
     }
 
-    /// Files a stealer goes for. Opening any of them shows up in the trace.
+    /// In every bait file, so the network stand-ins can tell when a script sends one, or an uncompressed copy.
+    public static let baitMarker = "macx-chamber-bait"
+
+    /// Files a stealer goes for. Opening any of them shows up in the trace; each carries `baitMarker`.
     static let bait: [String: String] = [
-        "\(home)/Library/Keychains/login.keychain-db": "macx chamber bait keychain\n",
-        "\(home)/Library/Application Support/Google/Chrome/Default/Login Data": "bait\n",
-        "\(home)/Library/Application Support/Google/Chrome/Default/Cookies": "bait\n",
-        "\(home)/Library/Application Support/Google/Chrome/Default/Web Data": "bait\n",
-        "\(home)/Library/Application Support/Google/Chrome/Local State": "{}\n",
-        "\(home)/Library/Application Support/Firefox/Profiles/macx.default/logins.json": "{}\n",
-        "\(home)/Library/Application Support/Firefox/Profiles/macx.default/key4.db": "bait\n",
-        "\(home)/Library/Application Support/Firefox/Profiles/macx.default/cookies.sqlite": "bait\n",
-        "\(home)/Library/Application Support/Exodus/exodus.wallet/seed.seco": "bait\n",
-        "\(home)/Library/Cookies/Cookies.binarycookies": "bait\n",
+        "\(home)/Library/Keychains/login.keychain-db": "\(baitMarker): login keychain\n",
+        "\(home)/Library/Application Support/Google/Chrome/Default/Login Data": "\(baitMarker): Chrome Login Data\n",
+        "\(home)/Library/Application Support/Google/Chrome/Default/Cookies": "\(baitMarker): Chrome Cookies\n",
+        "\(home)/Library/Application Support/Google/Chrome/Default/Web Data": "\(baitMarker): Chrome Web Data\n",
+        // Chrome's key to its passwords, base64 like the real one ("macx-chamber-bait"), so a stealer parses it and carries on.
+        "\(home)/Library/Application Support/Google/Chrome/Local State":
+            #"{"os_crypt":{"encrypted_key":"bWFjeC1jaGFtYmVyLWJhaXQ="},"note":"\#(baitMarker)"}"# + "\n",
+        "\(home)/Library/Application Support/Firefox/Profiles/macx.default/logins.json":
+            #"{"logins":[{"hostname":"https://bank.example","encryptedUsername":"\#(baitMarker)","encryptedPassword":"\#(baitMarker)"}]}"#
+            + "\n",
+        "\(home)/Library/Application Support/Firefox/Profiles/macx.default/key4.db": "\(baitMarker): Firefox key4.db\n",
+        "\(home)/Library/Application Support/Firefox/Profiles/macx.default/cookies.sqlite": "\(baitMarker): Firefox cookies\n",
+        "\(home)/Library/Application Support/Exodus/exodus.wallet/seed.seco": "\(baitMarker): Exodus wallet\n",
+        "\(home)/Library/Cookies/Cookies.binarycookies": "\(baitMarker): Safari cookies\n",
+    ]
+
+    /// Ordinary files, so the home folder doesn't look empty, and what macOS tools read to learn the version.
+    static let decoys: [String: String] = [
         "\(home)/Documents/notes.txt": "nothing here\n",
         "\(home)/Desktop/todo.txt": "nothing here\n",
         "System/Library/CoreServices/SystemVersion.plist":
             "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>ProductName</key><string>macOS</string><key>ProductVersion</key><string>27.0.1</string><key>ProductBuildVersion</key><string>26A434</string></dict></plist>\n",
     ]
+
+    /// The fake internet: one script for curl, wget and nscurl (it reads which from its own name). Tested on this Mac
+    /// with dash, which is close to the guest's busybox sh.
+    static let netStandIn = #"""
+        #!/bin/sh
+        # macx chamber stand-in: the fake internet (curl, wget and nscurl share this script). It writes down each request
+        # (where to, how, which files it would send) and answers with what the host baked in for that URL, or an empty
+        # 200. There is no network device: nothing leaves the VM.
+        R=\#(recordsDir)
+        A=\#(answersDir)
+        tool=${0##*/}
+        T=$(printf '\t')
+        NL='
+        '
+        method='' urls='' outs='' ups='' carries='' dir='' remote=0 head=0 get=0 data=0 put=0 wout='' mkd=0 spider=0
+
+        carry() { case ",$carries," in *",$1,"*) ;; *) carries=${carries:+$carries,}$1 ;; esac; }
+        text() { case "$1" in *\#(canaryPassword)*) carry canary ;; esac; }
+        up() {
+            f=$1 label=$1
+            if [ "$f" = - ]; then
+                f=$R/stdin.$$
+                label="(stdin)"
+                cat > "$f" 2>/dev/null
+            else
+                case "$f" in /*) ;; *) label=$PWD/$f ;; esac
+            fi
+            grep -q -F \#(canaryPassword) "$f" 2>/dev/null && carry canary
+            grep -q -F \#(baitMarker) "$f" 2>/dev/null && carry bait
+            case "$label" in *"$T"* | *"$NL"*) ;; *) ups=$ups$T$label ;; esac
+        }
+        datum() {
+            data=1
+            case "$1" in @*) up "${1#@}" ;; *) text "$1" ;; esac
+        }
+        urlenc() {
+            data=1
+            case "$1" in @*) up "${1#@}" ;; *=*) text "$1" ;; *@*) up "${1#*@}" ;; *) text "$1" ;; esac
+        }
+        form() {
+            data=1
+            v=${1#*=}
+            case "$v" in
+                @*) v=${v#@} && up "${v%%;*}" ;;
+                "<"*) v=${v#<} && up "${v%%;*}" ;;
+                *) text "$1" ;;
+            esac
+        }
+        addurl() {
+            u=$1
+            [ "$u" = - ] && return
+            case "$u" in *://*) ;; *) u=http://$u ;; esac
+            urls=$urls$u$NL
+        }
+        takes() {
+            case "$tool:$1" in
+                curl:-[AbcCdDeEFHKmoPQrtTuUwxXyYz] | curl:--url | curl:--data | curl:--data-ascii | curl:--data-binary | \
+                    curl:--data-raw | curl:--data-urlencode | curl:--json | curl:--form | curl:--form-string | \
+                    curl:--upload-file | curl:--output | curl:--output-dir | curl:--request | curl:--header | \
+                    curl:--proxy-header | curl:--user-agent | curl:--user | curl:--proxy-user | curl:--cookie | \
+                    curl:--cookie-jar | curl:--referer | curl:--max-time | curl:--connect-timeout | curl:--retry | \
+                    curl:--retry-delay | curl:--retry-max-time | curl:--proxy | curl:--socks4 | curl:--socks4a | \
+                    curl:--socks5 | curl:--socks5-hostname | curl:--write-out | curl:--resolve | curl:--connect-to | \
+                    curl:--cacert | curl:--capath | curl:--cert | curl:--key | curl:--cert-type | curl:--key-type | \
+                    curl:--config | curl:--range | curl:--limit-rate | curl:--interface | curl:--dns-servers | \
+                    curl:--max-filesize | curl:--max-redirs | curl:--continue-at | curl:--dump-header | curl:--trace | \
+                    curl:--trace-ascii | curl:--stderr | curl:--time-cond | curl:--local-port | curl:--ciphers | \
+                    curl:--tls-max | curl:--variable | curl:--oauth2-bearer | curl:--aws-sigv4 | curl:--preproxy | \
+                    curl:--noproxy | curl:--unix-socket | curl:--expect100-timeout | curl:--keepalive-time | \
+                    curl:--speed-limit | curl:--speed-time | curl:--proto | curl:--proto-redir | curl:--proto-default | \
+                    curl:--etag-save | curl:--etag-compare | curl:--parallel-max | curl:--create-file-mode | \
+                    curl:--request-target | curl:--pinnedpubkey | curl:--pubkey | curl:--ftp-port | curl:--quote) return 0 ;;
+                wget:-[oaOPUtTwieBlARDIXQ] | wget:--output-document | wget:--output-file | wget:--append-output | \
+                    wget:--directory-prefix | wget:--user-agent | wget:--tries | wget:--timeout | wget:--wait | \
+                    wget:--input-file | wget:--execute | wget:--base | wget:--level | wget:--accept | wget:--reject | \
+                    wget:--domains | wget:--header | wget:--post-data | wget:--post-file | wget:--body-data | \
+                    wget:--body-file | wget:--method | wget:--user | wget:--password | wget:--http-user | \
+                    wget:--http-password | wget:--referer | wget:--load-cookies | wget:--save-cookies | \
+                    wget:--limit-rate | wget:--quota | wget:--ca-certificate | wget:--certificate | wget:--private-key | \
+                    wget:--proxy-user | wget:--proxy-password | wget:--bind-address | wget:--dns-timeout | \
+                    wget:--connect-timeout | wget:--read-timeout | wget:--waitretry | wget:--max-redirect) return 0 ;;
+                nscurl:-o | nscurl:--output | nscurl:-D | nscurl:--dump-header | nscurl:-H | nscurl:--header | \
+                    nscurl:-A | nscurl:--user-agent | nscurl:-u | nscurl:--user | nscurl:-dir | \
+                    nscurl:--download-directory | nscurl:-T | nscurl:--upload | nscurl:-m | nscurl:--max-time | \
+                    nscurl:-M | nscurl:--method | nscurl:-r | nscurl:--range | nscurl:--window-delay | \
+                    nscurl:--window-duration | nscurl:--start-timeout | nscurl:--payload-transmission-timeout | \
+                    nscurl:--ats-tls-version) return 0 ;;
+            esac
+            return 1
+        }
+        opt() {
+            case "$tool:$1" in
+                curl:--url) addurl "$2" ;;
+                curl:-o | curl:--output | wget:-O | wget:--output-document | nscurl:-o | nscurl:--output) outs=$outs$2$NL ;;
+                curl:-O | curl:--remote-name | curl:--remote-name-all | nscurl:-dl | nscurl:--download) remote=1 ;;
+                curl:--output-dir | wget:-P | wget:--directory-prefix | nscurl:-dir | nscurl:--download-directory) dir=$2 ;;
+                curl:--create-dirs) mkd=1 ;;
+                curl:-d | curl:--data | curl:--data-ascii | curl:--data-binary | curl:--json) datum "$2" ;;
+                curl:--data-raw | curl:--form-string | wget:--post-data | wget:--body-data) data=1 && text "$2" ;;
+                curl:--data-urlencode) urlenc "$2" ;;
+                curl:-F | curl:--form) form "$2" ;;
+                curl:-T | curl:--upload-file | nscurl:-T | nscurl:--upload) put=1 && up "$2" ;;
+                wget:--post-file | wget:--body-file) data=1 && up "$2" ;;
+                curl:-X | curl:--request | wget:--method | nscurl:-M | nscurl:--method) method=$2 ;;
+                curl:-I | curl:--head | nscurl:-I | nscurl:--head) head=1 ;;
+                curl:-G | curl:--get | nscurl:-G | nscurl:--get) get=1 ;;
+                nscurl:--post) method=POST ;;
+                nscurl:--put) method=PUT ;;
+                wget:--spider) spider=1 ;;
+                wget:-i | wget:--input-file)
+                    if [ -r "$2" ]; then
+                        while IFS= read -r line || [ -n "$line" ]; do [ -n "$line" ] && addurl "$line"; done < "$2"
+                    fi ;;
+                curl:-w | curl:--write-out) wout=$2 ;;
+                curl:-H | curl:--header | curl:-u | curl:--user | curl:-A | curl:--user-agent | curl:-e | curl:--referer | \
+                    curl:-b | curl:--cookie | wget:--header | wget:-U | wget:--user-agent | wget:--user | wget:--password | \
+                    wget:--http-user | wget:--http-password | wget:--referer | nscurl:-H | nscurl:--header | nscurl:-A | \
+                    nscurl:--user-agent | nscurl:-u | nscurl:--user) text "$2" ;;
+            esac
+        }
+
+        while [ $# -gt 0 ]; do
+            a=$1
+            shift
+            case "$a" in
+                --)
+                    while [ $# -gt 0 ]; do
+                        addurl "$1"
+                        shift
+                    done ;;
+                --*=*) opt "${a%%=*}" "${a#*=}" ;;
+                -?*)
+                    if [ "$tool" = nscurl ] || [ "${a#--}" != "$a" ]; then
+                        if takes "$a"; then
+                            opt "$a" "$1"
+                            [ $# -gt 0 ] && shift
+                        else
+                            opt "$a" ""
+                        fi
+                        continue
+                    fi
+                    g=${a#-}
+                    while [ -n "$g" ]; do
+                        c=${g%"${g#?}"}
+                        g=${g#?}
+                        if [ "$tool" = wget ] && [ "$c" = n ]; then g=${g#?} && continue; fi
+                        if takes "-$c"; then
+                            if [ -n "$g" ]; then
+                                v=$g
+                                g=
+                            else
+                                v=$1
+                                [ $# -gt 0 ] && shift
+                            fi
+                            opt "-$c" "$v"
+                        else
+                            opt "-$c" ""
+                        fi
+                    done ;;
+                *) addurl "$a" ;;
+            esac
+        done
+
+        if [ -z "$method" ]; then
+            if [ $head = 1 ]; then method=HEAD
+            elif [ $get = 1 ]; then method=GET
+            elif [ $data = 1 ]; then method=POST
+            elif [ $put = 1 ]; then method=PUT
+            else method=GET
+            fi
+        fi
+
+        rest=$outs
+        while [ -n "$urls" ]; do
+            u=${urls%%"$NL"*}
+            urls=${urls#*"$NL"}
+            out=
+            case "$rest" in *"$NL"*)
+                out=${rest%%"$NL"*}
+                rest=${rest#*"$NL"} ;;
+            esac
+            if [ -z "$out" ]; then
+                if [ $remote = 1 ] || [ "$tool" = wget ]; then
+                    n=${u%%[?#]*}
+                    n=${n##*/}
+                    [ -z "$n" ] && n=index.html
+                    out=$n
+                else
+                    out=-
+                fi
+            fi
+            if [ "$out" != - ] && [ -n "$dir" ]; then case "$out" in /*) ;; *) out=$dir/$out ;; esac; fi
+            case "$out" in - | /dev/null) rec=- ;; /*) rec=$out ;; *) rec=$PWD/$out ;; esac
+            [ $spider = 1 ] && rec=-
+            case "$u$rec" in
+                *"$T"* | *"$NL"*) ;;
+                *) printf '%s\t%s\t%s\t%s\t%s%s\n' "$tool" "$method" "$u" "$rec" "$carries" "$ups" >> "$R/requests" 2>/dev/null ;;
+            esac
+            ans=
+            if [ -r "$A/index" ]; then
+                while IFS="$T" read -r n au; do
+                    if [ "$au" = "$u" ]; then ans=$A/$n && break; fi
+                done < "$A/index"
+            fi
+            if [ $head = 1 ]; then
+                printf 'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'
+            elif [ "$out" = - ]; then
+                [ -n "$ans" ] && cat "$ans"
+            elif [ $spider = 0 ]; then
+                [ $mkd = 1 ] && mkdir -p "${out%/*}" 2>/dev/null
+                if [ -n "$ans" ]; then cat "$ans" > "$out"; else : > "$out"; fi 2>/dev/null
+            fi
+            case "$wout" in *http_code* | *response_code*) printf 200 ;; esac
+        done
+        exit 0
+
+        """#
+
+    /// ditto packs into an uncompressed tar, so a bait file's marker survives into the copy a stealer uploads.
+    static let dittoStandIn = #"""
+        #!/bin/sh
+        # macx chamber stand-in: ditto. `ditto -c -k SRC DST` makes an uncompressed tar instead of a zip, so a copy of a
+        # bait file stays recognisable if it's uploaded; `ditto -x` unpacks; a plain `ditto SRC DST` copies.
+        mode=copy
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --arch | --bom | --zlibCompressionLevel | --password) shift ;;
+                -c* | -kc*) mode=pack ;;
+                -x* | -kx*) mode=unpack ;;
+                -*) ;;
+                *) break ;;
+            esac
+            shift
+        done
+        [ $# -ge 2 ] || exit 0
+        src=${1%/}
+        dst=$2
+        case "$mode" in
+            pack)
+                d=${src%/*}
+                [ "$d" = "$src" ] && d=.
+                tar -cf "$dst" -C "$d" "${src##*/}" 2>/dev/null ;;
+            unpack)
+                mkdir -p "$dst" 2>/dev/null
+                unzip -qo "$src" -d "$dst" 2>/dev/null || tar -xf "$src" -C "$dst" 2>/dev/null ;;
+            *) cp -R "$src" "$dst" 2>/dev/null ;;
+        esac
+        exit 0
+
+        """#
+
+    /// zip does the same.
+    static let zipStandIn = #"""
+        #!/bin/sh
+        # macx chamber stand-in: zip. Packs into an uncompressed tar under the zip's name, so a copy of a bait file stays
+        # recognisable if it's uploaded.
+        out=''
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                -P | --password | -b | -t | -tt | -n | -Z | -i | -x) shift ;;
+                -*) ;;
+                *)
+                    if [ -z "$out" ]; then out=$1; else break; fi ;;
+            esac
+            shift
+        done
+        [ -n "$out" ] && [ $# -gt 0 ] || exit 0
+        case "${out##*/}" in *.*) ;; *) out=$out.zip ;; esac
+        tar -cf "$out" "$@" 2>/dev/null
+        exit 0
+
+        """#
 
     /// Stand-ins for Mac-only commands. strace records each call; these just answer like a Mac so the script
     /// carries on. Nothing here talks to the network (there isn't one).
@@ -226,17 +510,7 @@ public enum ChamberImage {
                 while [ $# -gt 0 ]; do case "$1" in -*) shift ;; *) break ;; esac; done
                 exec "$@"
                 """),
-            "curl": sh(
-                """
-                # No network here: note where it wanted to go (strace has the arguments) and give back nothing.
-                while [ $# -gt 0 ]; do case "$1" in -o|--output) shift; : > "$1" 2>/dev/null ;; esac; shift; done
-                exit 0
-                """),
-            "wget": sh(
-                """
-                while [ $# -gt 0 ]; do case "$1" in -O) shift; [ "$1" != "-" ] && : > "$1" 2>/dev/null ;; esac; shift; done
-                exit 0
-                """),
+            "curl": netStandIn, "wget": netStandIn, "nscurl": netStandIn, "ditto": dittoStandIn, "zip": zipStandIn,
             "sleep": sh(
                 """
                 # Write down how long it wanted to wait, and don't: sandboxes get outwaited this way.
@@ -244,7 +518,7 @@ public enum ChamberImage {
                 exit 0
                 """),
             "launchctl": quiet, "xattr": quiet, "codesign": quiet, "spctl": quiet, "open": quiet, "killall": quiet,
-            "defaults": quiet, "ditto": quiet, "hdiutil": quiet, "csrutil": sh("echo 'System Integrity Protection status: enabled.'"),
+            "defaults": quiet, "hdiutil": quiet, "csrutil": sh("echo 'System Integrity Protection status: enabled.'"),
             "diskutil": quiet, "pbcopy": quiet, "pbpaste": quiet, "say": quiet, "scutil": quiet, "networksetup": quiet,
             "mdfind": quiet, "plutil": quiet, "softwareupdate": quiet, "pmset": quiet, "caffeinate": quiet,
         ]
