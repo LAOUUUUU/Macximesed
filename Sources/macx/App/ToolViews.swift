@@ -585,6 +585,7 @@ struct CleanView: View {
     @State private var lastBatch: UndoBatch?
     @State private var note: String?
     @State private var held = UndoUsage(batches: 0, bytes: 0)
+    @State private var developer: [DeveloperStorage.Entry] = []
 
     var total: UInt64 { (model.cleanItems ?? []).filter { model.cleanChosen.contains($0.id) }.reduce(0) { $0 + $1.bytes } }
 
@@ -613,6 +614,7 @@ struct CleanView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { i, item in row(item).reveal(i) }
+                        if !developer.isEmpty { developerStorage }
                     }
                     .padding(.horizontal, 48).padding(.bottom, 32)
                 }
@@ -662,9 +664,43 @@ struct CleanView: View {
         .zIndex(1)
     }
 
+    /// Report only: folders whose tools' own way out deletes for good, so macx shows them and doesn't move them.
+    var developerStorage: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
+                SectionLabel(text: "Developer storage")
+                InfoButton(
+                    text:
+                        "Big folders from developer tools that Clean doesn't move: the only clean way to remove them deletes for good, so it's left to the tool that owns them."
+                )
+                Spacer()
+            }
+            .padding(.top, 28).padding(.bottom, 6)
+            Hairline(color: Ink.text)
+            ForEach(developer) { e in
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(e.title).font(Fonts.sans(13.5))
+                        Text(e.how).font(Fonts.sans(12)).foregroundStyle(Ink.grey).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Text(formatBytes(e.bytes)).font(Fonts.mono(12))
+                    Button("Show") { NSWorkspace.shared.activateFileViewerSelecting([e.path]) }.buttonStyle(PlainButtonStyle())
+                }
+                .padding(.vertical, 10)
+                .background(alignment: .bottom) { Hairline() }
+            }
+        }
+    }
+
     func scan() {
         held = UndoStore().usage()
         let running = runningBundleIDs()
+        Task.detached(priority: .utility) {
+            let found = DeveloperStorage.report(
+                home: FileManager.default.homeDirectoryForCurrentUser, fullDiskAccess: PrivacyPolicy.current.fullDiskAccess)
+            await MainActor.run { developer = found }
+        }
         let job = model.begin("Measuring caches and logs", "~/Library/Caches, ~/Library/Logs")
         Task.detached(priority: .userInitiated) {
             let all = CleanupCatalog.safe(.current(runningBundleIDs: running)).filter { $0.bytes > 0 }

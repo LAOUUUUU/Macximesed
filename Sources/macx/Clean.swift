@@ -72,6 +72,14 @@ struct Clean: ParsableCommand {
         if !includeUnknown, only.isEmpty, all.contains(where: { $0.owner == .unknown }) {
             print("  Items with an unknown owner are left out; add them with --include-unknown or pick them with --only.")
         }
+        let developer = DeveloperStorage.report(
+            home: FileManager.default.homeDirectoryForCurrentUser, fullDiskAccess: PrivacyPolicy.current.fullDiskAccess)
+        if !developer.isEmpty {
+            print("\nDeveloper storage (not moved: the only clean way out deletes for good)")
+            for e in developer {
+                print("  \(formatBytes(e.bytes).padding(toLength: 9, withPad: " ", startingAt: 0))  \(e.title): \(e.how)")
+            }
+        }
 
         guard !dryRun, !chosen.isEmpty else { return }
         guard yes || askYes("Move these \(chosen.count) items to the undo folder?") else {

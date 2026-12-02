@@ -127,9 +127,7 @@ public struct UndoStore: Sendable {
     public func purge(olderThan age: TimeInterval) throws -> [UndoBatch] {
         let cutoff = now().addingTimeInterval(-age)
         let old = try batches().filter { $0.createdAt < cutoff }
-        for batch in old {
-            try FileManager.default.removeItem(at: root.appendingPathComponent(batch.id, isDirectory: true))
-        }
+        for batch in old { try Self.removeTree(root.appendingPathComponent(batch.id, isDirectory: true)) }
         return old
     }
 
@@ -137,10 +135,28 @@ public struct UndoStore: Sendable {
     @discardableResult
     public func empty() throws -> [UndoBatch] {
         let all = try batches()
-        for batch in all {
-            try FileManager.default.removeItem(at: root.appendingPathComponent(batch.id, isDirectory: true))
-        }
+        for batch in all { try Self.removeTree(root.appendingPathComponent(batch.id, isDirectory: true)) }
         return all
+    }
+
+    /// Deletes a batch folder. Some tools keep their caches read-only (Go's module cache): if a plain delete is
+    /// refused, the folders inside are made writable by their owner (only inside this batch) and it's tried again.
+    static func removeTree(_ dir: URL) throws {
+        let fm = FileManager.default
+        do {
+            try fm.removeItem(at: dir)
+        } catch {
+            if let walk = fm.enumerator(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
+                for case let url as URL in walk {
+                    let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                    if v?.isDirectory == true, v?.isSymbolicLink != true {
+                        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+                    }
+                }
+            }
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+            try fm.removeItem(at: dir)
+        }
     }
 
     /// How many batches there are and the disk space they really take.

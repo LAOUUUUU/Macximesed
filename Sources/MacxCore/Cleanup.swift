@@ -136,3 +136,41 @@ public enum CleanupCatalog {
         return names.filter { $0 != ".DS_Store" }.sorted().map { dir.appendingPathComponent($0) }
     }
 }
+
+/// Round 4 item 2: big developer folders whose only clean way out deletes for good. Listed with their size and the
+/// tool's own way to remove them; macx never moves them. iOS backups are listed only with Full Disk Access, so
+/// looking can't raise a privacy prompt.
+public enum DeveloperStorage {
+    public struct Entry: Sendable, Equatable, Identifiable {
+        public var id: String
+        public var title: String
+        public var path: URL
+        public var bytes: UInt64
+        /// How to remove it, with the tool that owns it.
+        public var how: String
+    }
+
+    public static func report(home: URL, fullDiskAccess: Bool) -> [Entry] {
+        var out: [Entry] = []
+        func add(_ id: String, _ title: String, _ relative: String, _ how: String) {
+            let url = home.appendingPathComponent(relative, isDirectory: true)
+            guard FileManager.default.fileExists(atPath: url.path) else { return }
+            let bytes = CleanupCatalog.children(of: url).reduce(0) { $0 + allocatedSize(of: $1) }
+            if bytes > 0 { out.append(Entry(id: id, title: title, path: url, bytes: bytes, how: how)) }
+        }
+        add(
+            "simulators", "Simulator devices", "Library/Developer/CoreSimulator/Devices",
+            "Remove ones you don't use in Xcode > Window > Devices and Simulators. `xcrun simctl delete unavailable` removes the ones no installed Xcode can run. Both delete for good."
+        )
+        add(
+            "archives", "Xcode archives", "Library/Developer/Xcode/Archives",
+            "Builds you archived to share or submit. Remove old ones in Xcode > Window > Organizer.")
+        if fullDiskAccess {
+            add(
+                "ios-backups", "iPhone and iPad backups", "Library/Application Support/MobileSync/Backup",
+                "In Finder, select the device, then Manage Backups. Apple: a deleted backup can't be recovered, so archive one first if unsure."
+            )
+        }
+        return out.sorted { $0.bytes > $1.bytes }
+    }
+}
