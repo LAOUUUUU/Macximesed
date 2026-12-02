@@ -42,7 +42,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         if env["MACX_APP_SETUP"] == "1" || FirstRun.shouldShowSetup(finished: UserDefaults.standard.string(forKey: FirstRun.defaultsKey)) {
             showSetup()
         } else if env["MACX_APP_HIDDEN"] != "1" {
-            showWindow(nil)
+            // `MACX_APP_OPEN=performance` (a page's name in lower case, dashes for spaces) opens on that page, for
+            // measuring one page's cost.
+            let page = env["MACX_APP_OPEN"].flatMap { open in
+                AppModel.Section.allCases.first { $0.rawValue.lowercased().replacingOccurrences(of: " ", with: "-") == open }
+            }
+            showWindow(page)
         }
         // For screenshots and checks: `open --env MACX_APP_PANEL=1 Macximesed.app` opens the menu bar panel too.
         if env["MACX_APP_PANEL"] == "1" {

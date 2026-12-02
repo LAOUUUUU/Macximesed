@@ -533,7 +533,9 @@ struct PerformanceView: View {
                 let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
                 agentCosts = ranked.sorted { (place[$0.agent.label] ?? .max) < (place[$1.agent.label] ?? .max) }
             }
-            boostOn = TweakLedger.load(at: Boost.defaultLedger) != nil
+            // Only when it changed: writing the page's own state makes SwiftUI rebuild every section.
+            let boosted = TweakLedger.load(at: Boost.defaultLedger) != nil
+            if boosted != boostOn { boostOn = boosted }
         }
     }
 
