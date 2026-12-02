@@ -151,6 +151,8 @@ def domain_ok(d):
     if d in shared:
         return False
     parts = d.split(".")
+    if parts[0] in ("www", "api", "cdn", "static", "status", "support", "help", "docs") and ".".join(parts[1:]) in shared:
+        return False  # the platform's own hosts, not a customer's site
     for i in range(len(parts) - 1):
         name = ".".join(parts[i:])
         if i > 0 and name in shared:

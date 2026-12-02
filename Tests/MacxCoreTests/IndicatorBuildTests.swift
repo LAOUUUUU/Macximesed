@@ -41,6 +41,7 @@ struct IndicatorBuildTests {
             2026-11-20 10:00:00,someone,url,http://[2001:db8::7]/gate,#C2,https://x.example/14
             2026-11-20 10:00:00,someone,url,https://unicode.example/путь?q=1,#malware,https://x.example/15
             2026-11-20 10:00:00,someone,ip,192.0.2.77,#C2,https://x.example/16
+            2026-11-20 10:00:00,someone,domain,www.pages.example,#malware,https://x.example/17
 
             """)
         let feodo = try tmp.file("feodo.json", #"[{"ip_address":"192.0.2.77","port":443,"malware":"QakBot"}]"#)
@@ -87,6 +88,7 @@ struct IndicatorBuildTests {
         #expect(feed.match(url: "https://popular.example/") == nil)  // the root of a popular site is the whole site
         #expect(feed.match(host: "pages.example") == nil)  // the whole shared platform
         #expect(feed.match(host: "other.pages.example") == nil)
+        #expect(feed.match(host: "www.pages.example") == nil)  // the platform's own front door, not a customer's site
         #expect(feed.match(ip: "10.1.2.3") == nil)  // private address
         #expect(feed.match(host: "just-phishing.example") == nil)  // not a tag this list takes
         #expect(feed.match(host: "untagged.example") == nil)
