@@ -105,7 +105,10 @@ public enum SmallBoosts {
             let memory = widgets.reduce(0) { $0 + $1.memoryBytes }
             out.append(
                 Note(
-                    kind: .widgets, title: "\(widgets.count) widget programs are running (\(formatMemory(memory)))",
+                    kind: .widgets,
+                    title: widgets.count == 1
+                        ? "1 widget program is running (\(formatMemory(memory)))"
+                        : "\(widgets.count) widget programs are running (\(formatMemory(memory)))",
                     detail: (apps.isEmpty ? "" : "From " + apps.joined(separator: ", ") + ". ")
                         + "They keep widgets up to date in the background. Widgets you don't look at can go: remove them, or hide the desktop ones in Desktop & Dock.",
                     settings: .desktopAndDock))
@@ -130,43 +133,63 @@ public enum SmallBoosts {
     }
 }
 
-/// Third-party launch agents (your ~/Library/LaunchAgents and /Library/LaunchAgents), ranked by what each one's
-/// program is using right now, biggest first. They start with your login; `macx tune apply agent:LABEL` turns one off
+/// Third-party launch agents that start with your login (your ~/Library/LaunchAgents and /Library/LaunchAgents),
+/// ranked by what each one's program is using right now, biggest first. `macx tune apply agent:LABEL` turns one off
 /// from the next login, and `macx tune undo` puts it back.
 public enum StartupWeight {
     public struct Agent: Sendable, Equatable {
-        public var label: String
-        public var program: String
-        public var plist: String
-        public var arguments: [String]
+        public let label: String
+        public let program: String
+        public let plist: String
+        public let arguments: [String]
+        /// The program with symlinks resolved: what the kernel reports for it while it runs.
+        public let resolvedProgram: String
+        /// For an agent that only runs `open`: the app it opens, as a path or a name.
+        public let opens: String?
+        /// The app it belongs to or opens ("Spotify"), the script an interpreter runs, else its program's name.
+        public let name: String
+        /// False when its cost can't be told apart from other programs': an interpreter (sh, python3, osascript...)
+        /// runs plenty besides this agent, and `open -b ID` doesn't say which app it is.
+        public let measurable: Bool
+        /// Whether `macx tune` accepts its label, so the page can offer Off.
+        public let canTurnOff: Bool
 
-        public init(label: String, program: String, plist: String, arguments: [String] = []) {
+        public init(label: String, program: String, plist: String, arguments: [String] = [], resolvedProgram: String? = nil) {
             self.label = label
             self.program = program
             self.plist = plist
             self.arguments = arguments
-        }
-
-        /// For an agent that only runs `open -a App` (or `open /path/App.app`): the app it opens, as a path or a name.
-        public var opens: String? {
-            guard program == "/usr/bin/open" else { return nil }
-            var args = arguments.first == program || arguments.first == "open" ? Array(arguments.dropFirst()) : arguments
-            if let end = args.firstIndex(of: "--args") { args = Array(args[..<end]) }
-            if let a = args.firstIndex(of: "-a"), a + 1 < args.count { return args[a + 1] }
-            return args.first { $0.hasSuffix(".app") }
-        }
-
-        /// The app it belongs to or opens ("Spotify"), else its program's name.
-        public var name: String {
-            if let app = opens { return ((app as NSString).lastPathComponent as NSString).deletingPathExtension }
-            return SlowdownAdvisor.appBundle(of: program).map(SlowdownAdvisor.name(of:)) ?? (program as NSString).lastPathComponent
+            self.resolvedProgram = resolvedProgram ?? program
+            canTurnOff = (try? Tune.agentLabel("agent:" + label)) != nil
+            let base = (program as NSString).lastPathComponent
+            if base == "open" {
+                let target = StartupWeight.openTarget(
+                    arguments.first == program || arguments.first == "open" ? Array(arguments.dropFirst()) : arguments)
+                opens = target.app
+                measurable = target.app != nil
+                name = target.app.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension } ?? target.bundleID ?? label
+            } else if StartupWeight.isInterpreter(base) {
+                opens = nil
+                measurable = false
+                // The script it runs, when one is named by its path.
+                name =
+                    arguments.dropFirst().last { $0.hasPrefix("/") || $0.hasPrefix("~") }.map { ($0 as NSString).lastPathComponent }
+                    ?? label
+            } else {
+                opens = nil
+                measurable = true
+                name = SlowdownAdvisor.appBundle(of: program).map(SlowdownAdvisor.name(of:)) ?? base
+            }
         }
 
         /// Whether a running process is this agent's: its own program, or anything in the app it opens.
-        func owns(_ path: String) -> Bool {
-            guard let app = opens else { return path == program }
-            if app.hasPrefix("/") { return path.hasPrefix(app.hasSuffix("/") ? app : app + "/") }
-            return SlowdownAdvisor.appBundle(of: path).map(SlowdownAdvisor.name(of:)) == name
+        public func owns(_ path: String) -> Bool {
+            guard measurable else { return false }
+            guard let app = opens else { return path == program || path == resolvedProgram }
+            // APFS is case-insensitive by default, and so is `open -a`.
+            if app.hasPrefix("/") { return path.lowercased().hasPrefix(app.lowercased() + "/") }
+            let wanted = (app as NSString).deletingPathExtension.lowercased()
+            return SlowdownAdvisor.appBundle(of: path).map { SlowdownAdvisor.name(of: $0).lowercased() } == wanted
         }
     }
 
@@ -174,11 +197,60 @@ public enum StartupWeight {
         public var agent: Agent
         public var memoryBytes: UInt64
         public var cpuPercent: Double
-        /// How many copies of its program are running now (0: not running).
+        /// How many of its processes are running now (0: not running, or not measurable).
         public var processes: Int
     }
 
-    /// Your own LaunchAgents folder and the computer-wide one (both start in your login session).
+    /// Programs that run other code: an agent started through one can't be told apart from everything else they run.
+    static func isInterpreter(_ name: String) -> Bool {
+        [
+            "sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "env", "osascript", "python", "python3", "perl", "ruby", "node",
+            "java",
+        ]
+        .contains(name) || name.hasPrefix("python3.")
+    }
+
+    /// Reads `open`'s arguments the way `open` does: short options can be grouped (`-ga App`), `-a` and `-b` take
+    /// a value (from the rest of the group or the next argument), long options such as `--env` take one too, and
+    /// everything after `--args` belongs to the app.
+    static func openTarget(_ args: [String]) -> (app: String?, bundleID: String?) {
+        let shortWithValue: Set<Character> = ["a", "b", "s", "u"]
+        let longWithValue: Set<String> = ["--env", "--stdin", "--stdout", "--stderr", "--arch"]
+        var app: String?
+        var bundleID: String?
+        var i = 0
+        func trimmed(_ s: String) -> String { s.count > 1 && s.hasSuffix("/") ? String(s.dropLast()) : s }
+        while i < args.count {
+            let a = args[i]
+            i += 1
+            if a == "--args" { break }
+            if a.hasPrefix("--") {
+                if longWithValue.contains(a) { i += 1 }
+                continue
+            }
+            if a.hasPrefix("-"), a.count > 1 {
+                for (n, c) in a.dropFirst().enumerated() where shortWithValue.contains(c) {
+                    let rest = String(a.dropFirst(n + 2))
+                    let value: String?
+                    if rest.isEmpty {
+                        value = i < args.count ? args[i] : nil
+                        i += 1
+                    } else {
+                        value = rest
+                    }
+                    if c == "a", let value { app = trimmed(value) }
+                    if c == "b" { bundleID = value }
+                    break
+                }
+                continue
+            }
+            if app == nil, trimmed(a).hasSuffix(".app") { app = trimmed(a) }
+        }
+        return (app, bundleID)
+    }
+
+    /// Your own LaunchAgents folder and the computer-wide one (both start in your login session). Yours comes
+    /// first, so its copy of a label wins.
     public static var standardFolders: [URL] {
         [
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents"),
@@ -186,24 +258,31 @@ public enum StartupWeight {
         ]
     }
 
-    /// Reads the plists only (no signature checks, so it's quick). Skips macOS's own (`com.apple.`), ones marked
-    /// Disabled, and files it can't read.
+    /// Reads the plists only (no signature checks, so it's quick). Keeps agents that start at login (`RunAtLoad`,
+    /// or `KeepAlive`); skips macOS's own (`com.apple.`), ones marked Disabled, files it can't read, and a second
+    /// copy of a label.
     public static func agents(in folders: [URL] = standardFolders) -> [Agent] {
-        folders.flatMap { dir in
+        var seen = Set<String>()
+        return folders.flatMap { dir in
             CleanupCatalog.children(of: dir).filter { $0.pathExtension == "plist" }.compactMap { f -> Agent? in
                 guard let data = try? Data(contentsOf: f),
                     let d = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
                     let label = d["Label"] as? String, !label.hasPrefix("com.apple."), d["Disabled"] as? Bool != true,
                     let program = (d["Program"] as? String) ?? (d["ProgramArguments"] as? [Any])?.first as? String
                 else { return nil }
+                let keepAlive = (d["KeepAlive"] as? Bool) ?? (d["KeepAlive"] is [String: Any])
+                guard d["RunAtLoad"] as? Bool == true || keepAlive else { return nil }
+                guard seen.insert(label).inserted else { return nil }
                 let args = (d["ProgramArguments"] as? [Any])?.compactMap { $0 as? String } ?? []
-                return Agent(label: label, program: program, plist: f.path, arguments: args)
+                let resolved = program.hasPrefix("/") ? URL(fileURLWithPath: program).resolvingSymlinksInPath().path : program
+                return Agent(label: label, program: program, plist: f.path, arguments: args, resolvedProgram: resolved)
             }
         }
     }
 
     /// Only processes running the agent's own program count (an app you opened yourself isn't the agent's cost),
-    /// except for agents that just `open` an app at login, which count as that app.
+    /// except for agents that just `open` an app at login, which count as that app. Agents whose cost can't be
+    /// told apart count as nothing.
     public static func rank(_ agents: [Agent], uses: [CPUUse]) -> [Cost] {
         agents.map { a in
             let mine = uses.filter { a.owns($0.path) }

@@ -20,6 +20,8 @@ struct PerformanceView: View {
     @State private var boosts: [SmallBoosts.Note] = []
     @State private var agents: [StartupWeight.Agent]?
     @State private var agentCosts: [StartupWeight.Cost] = []
+    /// Biggest first as of the first sample, then kept: rows don't move under the pointer every 2 s.
+    @State private var agentOrder: [String]?
     @State private var byMemory = false
     @State private var boostOn = TweakLedger.load(at: Boost.defaultLedger) != nil
     @State private var applied = Set(Tune.applied())
@@ -201,29 +203,33 @@ struct PerformanceView: View {
             header(
                 "Starts at login",
                 info:
-                    "Launch agents from other apps start with your login. Biggest first, by what each one's program is using now. Off stops it starting from your next login (it keeps running until then), and On puts it back. Login items and computer-wide daemons are on the Startup items page."
+                    "Launch agents from other apps that start with your login. Biggest first when the page opened, by what each one's program was using. Off stops it starting from your next login (it keeps running until then), and On puts it back. Ones run by a script interpreter can't be told apart from other scripts, so they're not measured. Login items and computer-wide daemons are on the Startup items page."
             )
-            ForEach(agentCosts.prefix(5), id: \.agent.label) { c in
+            ForEach(agentRows, id: \.agent.label) { c in
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(c.agent.name).font(Fonts.sans(13.5)).lineLimit(1)
                         Text(c.agent.label).font(Fonts.mono(11)).foregroundStyle(Ink.grey).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()
-                    Text(c.processes == 0 ? "not running" : "\(formatMemory(c.memoryBytes)) now").font(Fonts.mono(12))
-                        .foregroundStyle(Ink.grey)
-                    TwoState(label: "\(c.agent.name) at login", isOn: !applied.contains("agent:" + c.agent.label)) { on in
-                        setAgent(c.agent, startsAtLogin: on)
+                    Text(
+                        !c.agent.measurable ? "not measured" : c.processes == 0 ? "not running" : "\(formatMemory(c.memoryBytes)) now"
+                    )
+                    .font(Fonts.mono(12)).foregroundStyle(Ink.grey)
+                    if c.agent.canTurnOff {
+                        TwoState(label: "\(c.agent.name) at login", isOn: !applied.contains("agent:" + c.agent.label)) { on in
+                            setAgent(c.agent, startsAtLogin: on)
+                        }
+                        .disabled(busy != nil)
                     }
-                    .disabled(busy != nil)
                 }
                 .padding(.vertical, 9)
                 .background(alignment: .bottom) { Hairline() }
             }
             HStack(spacing: 10) {
                 Button("All startup items") { model.section = .startup }.buttonStyle(PlainButtonStyle())
-                if agentCosts.count > 5 {
-                    Text("and \(agentCosts.count - 5) more launch agents").font(Fonts.sans(12)).foregroundStyle(Ink.grey)
+                if agentCosts.count > agentRows.count {
+                    Text("and \(agentCosts.count - agentRows.count) more launch agents").font(Fonts.sans(12)).foregroundStyle(Ink.grey)
                 }
                 Spacer()
             }
@@ -231,10 +237,14 @@ struct PerformanceView: View {
         }
     }
 
+    /// The five biggest, plus any you turned off, so On is always within reach.
+    var agentRows: [StartupWeight.Cost] {
+        Array(agentCosts.prefix(5)) + agentCosts.dropFirst(5).filter { applied.contains("agent:" + $0.agent.label) }
+    }
+
+    /// Ranked at the next sample, so rows don't all read "not running" first.
     func loadAgents() async {
-        let found = await Task.detached(priority: .utility) { StartupWeight.agents() }.value
-        agents = found
-        agentCosts = StartupWeight.rank(found, uses: allUses)
+        agents = await Task.detached(priority: .utility) { StartupWeight.agents() }.value
     }
 
     /// On the page, not on the section: the section can leave when the app calms down while the dialog is open.
@@ -492,11 +502,18 @@ struct PerformanceView: View {
                 facts = SmallBoosts.Facts.current(thermal: level)
                 factsReadAt = Date()
             }
-            if let facts {
+            if var facts {
+                facts.thermal = level  // read every 2 s; the rest every 10 s
                 let notes = SmallBoosts.notes(facts, uses: found, displayName: Self.displayName)
                 if notes.map(\.id) != boosts.map(\.id) { Motion.animate { boosts = notes } } else { boosts = notes }
             }
-            if let agents { agentCosts = StartupWeight.rank(agents, uses: found) }
+            if let agents, !found.isEmpty {
+                let ranked = StartupWeight.rank(agents, uses: found)
+                let order = agentOrder ?? ranked.map(\.agent.label)
+                agentOrder = order
+                let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+                agentCosts = ranked.sorted { (place[$0.agent.label] ?? .max) < (place[$1.agent.label] ?? .max) }
+            }
             boostOn = TweakLedger.load(at: Boost.defaultLedger) != nil
         }
     }

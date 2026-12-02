@@ -41,6 +41,8 @@ struct SmallBoostsTests {
         ]
         let note = SmallBoosts.notes(SmallBoosts.Facts(desktopWidgetsShown: true), uses: uses).first { $0.kind == .widgets }
         #expect(note?.title == "3 widget programs are running (22.0 MB)")
+        let one = SmallBoosts.notes(SmallBoosts.Facts(), uses: [uses[0]]).first
+        #expect(one?.title == "1 widget program is running (10.0 MB)")
         #expect(note?.detail.contains("Weather, Stocks") == true)
         // The app can pass Finder's names ("Find My" for FindMy.app).
         let named = SmallBoosts.notes(SmallBoosts.Facts(), uses: uses, displayName: { "[\(SlowdownAdvisor.name(of: $0))]" })
@@ -109,10 +111,17 @@ struct SmallBoostsTests {
             try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
                 .write(to: dir.appendingPathComponent(name))
         }
-        try write("com.example.a.plist", ["Label": "com.example.a", "ProgramArguments": ["/opt/a/bin/a", "--daemon"]])
-        try write("com.example.b.plist", ["Label": "com.example.b", "Program": "/opt/b/b", "ProgramArguments": ["b"]])
-        try write("com.apple.c.plist", ["Label": "com.apple.c", "Program": "/usr/libexec/c"])
-        try write("com.example.off.plist", ["Label": "com.example.off", "Program": "/opt/off", "Disabled": true])
+        try write(
+            "com.example.a.plist", ["Label": "com.example.a", "ProgramArguments": ["/opt/a/bin/a", "--daemon"], "RunAtLoad": true])
+        try write(
+            "com.example.b.plist",
+            ["Label": "com.example.b", "Program": "/opt/b/b", "ProgramArguments": ["b"], "KeepAlive": ["SuccessfulExit": false]])
+        try write("com.apple.c.plist", ["Label": "com.apple.c", "Program": "/usr/libexec/c", "RunAtLoad": true])
+        try write("com.example.off.plist", ["Label": "com.example.off", "Program": "/opt/off", "Disabled": true, "RunAtLoad": true])
+        // Only on a schedule, not at login.
+        try write(
+            "com.example.yearly.plist",
+            ["Label": "com.example.yearly", "Program": "/opt/y", "StartCalendarInterval": ["Month": 10, "Day": 8]])
         try Data("not a plist".utf8).write(to: dir.appendingPathComponent("broken.plist"))
         try Data().write(to: dir.appendingPathComponent("notes.txt"))
         let found = StartupWeight.agents(in: [dir, dir.appendingPathComponent("missing")])
@@ -155,5 +164,69 @@ struct SmallBoostsTests {
         #expect(ranked.map(\.agent.name) == ["NGENUITY", "Opal"])
         #expect(ranked[0].memoryBytes == 100 << 20)
         #expect(ranked[1].memoryBytes == 50 << 20)
+    }
+
+    /// Review fixes: an interpreter runs much else besides the agent, so its cost isn't claimed; a symlinked program
+    /// is matched by where it really is.
+    @Test func interpreterAgentsAreNotCostedAndSymlinksAreFollowed() {
+        let script = StartupWeight.Agent(
+            label: "com.example.sync", program: "/bin/bash", plist: "/p", arguments: ["/bin/bash", "/Users/v/bin/sync.sh"])
+        #expect(!script.measurable)
+        #expect(script.name == "sync.sh")
+        let linked = StartupWeight.Agent(
+            label: "homebrew.mxcl.postgresql", program: "/opt/homebrew/opt/postgresql/bin/postgres", plist: "/p",
+            resolvedProgram: "/opt/homebrew/Cellar/postgresql/16.4/bin/postgres")
+        let uses = [
+            use("/bin/bash", 0, pid: 1, mem: 700 << 20),
+            use("/opt/homebrew/Cellar/postgresql/16.4/bin/postgres", 1, pid: 2, mem: 80 << 20),
+        ]
+        let ranked = StartupWeight.rank([script, linked], uses: uses)
+        #expect(ranked.map(\.agent.label) == ["homebrew.mxcl.postgresql", "com.example.sync"])
+        #expect(ranked[0].memoryBytes == 80 << 20)
+        #expect(ranked[1].memoryBytes == 0)
+        #expect(!ranked[1].agent.measurable)
+    }
+
+    /// `open`'s other shapes: combined flags, a trailing slash, a name in other case, `-b`, and option values.
+    @Test func openArgumentsAreReadLikeOpenReadsThem() {
+        func agent(_ args: [String]) -> StartupWeight.Agent {
+            StartupWeight.Agent(label: "com.example.x", program: "/usr/bin/open", plist: "/p", arguments: ["/usr/bin/open"] + args)
+        }
+        #expect(agent(["-ga", "/Applications/Foo.app/"]).opens == "/Applications/Foo.app")
+        #expect(agent(["-g", "/Applications/Foo.app/", "--args", "x.app"]).opens == "/Applications/Foo.app")
+        #expect(agent(["--env", "X=y.app", "/Applications/Foo.app"]).opens == "/Applications/Foo.app")
+        let byName = agent(["-a", "spotify"])
+        #expect(byName.owns("/Applications/Spotify.app/Contents/MacOS/Spotify"))
+        #expect(agent(["-a", "/applications/foo.app"]).owns("/Applications/Foo.app/Contents/MacOS/Foo"))
+        let byID = agent(["-b", "com.example.app"])
+        #expect(byID.opens == nil)
+        #expect(!byID.measurable)
+        #expect(byID.name == "com.example.app")
+    }
+
+    /// One row per label (yours wins over the computer-wide copy); labels `macx tune` refuses get no switch.
+    @Test func agentsAreListedOncePerLabelAndOnlySwitchableWhenTuneAcceptsThem() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("macx-agents-\(UUID().uuidString)")
+        let system = home.appendingPathComponent("system")
+        try FileManager.default.createDirectory(at: system, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        func write(_ dir: URL, _ name: String, _ plist: [String: Any]) throws {
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                .write(to: dir.appendingPathComponent(name))
+        }
+        try write(home, "a.plist", ["Label": "com.example.same", "Program": "/opt/mine", "RunAtLoad": true])
+        try write(system, "a.plist", ["Label": "com.example.same", "Program": "/opt/theirs", "RunAtLoad": true])
+        try write(home, "b.plist", ["Label": "odd label", "Program": "/opt/odd", "RunAtLoad": true])
+        // A program reached through a symlink is matched where it really is.
+        let real = home.appendingPathComponent("real-tool")
+        try Data().write(to: real)
+        try FileManager.default.createSymbolicLink(at: home.appendingPathComponent("tool"), withDestinationURL: real)
+        try write(home, "c.plist", ["Label": "com.example.linked", "Program": home.appendingPathComponent("tool").path, "RunAtLoad": true])
+        let found = StartupWeight.agents(in: [home, system])
+        #expect(found.filter { $0.label == "com.example.same" }.map(\.program) == ["/opt/mine"])
+        #expect(found.first { $0.label == "odd label" }?.canTurnOff == false)
+        #expect(found.first { $0.label == "com.example.same" }?.canTurnOff == true)
+        let linked = found.first { $0.label == "com.example.linked" }
+        #expect(linked?.resolvedProgram == real.resolvingSymlinksInPath().path)
     }
 }
