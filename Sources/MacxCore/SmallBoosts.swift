@@ -361,7 +361,8 @@ public enum StartupWeight {
 /// Login items can only be listed as root (`sfltool dumpbtm`), so the background watch lists them once an hour and
 /// saves the signed-in user's own in a file only that user can read. The app ranks them by what they use now.
 extension StartupWeight {
-    public struct LoginItem: Codable, Sendable, Equatable {
+    public struct LoginItem: Codable, Sendable, Equatable, Identifiable {
+        public var id: String { name + "|" + (app ?? bundleID ?? "") }
         public var name: String
         public var bundleID: String?
         /// An absolute path ("/Applications/Opal.app"), or one inside its parent app ("Contents/Library/LoginItems/X.app").
@@ -386,8 +387,10 @@ extension StartupWeight {
     public static func loginItems(fromDump text: String, uid: uid_t) -> [LoginItem] {
         var sections: [(uid: uid_t?, text: String)] = [(nil, "")]
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            if let r = line.range(of: #"Records for UID (\d+)"#, options: .regularExpression) {
-                let digits = line[r].split(separator: " ").last.flatMap { uid_t($0) }
+            // Only a real header line, not an item whose name happens to say it.
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let r = trimmed.range(of: #"^Records for UID \d+"#, options: .regularExpression) {
+                let digits = trimmed[r].split(separator: " ").last.flatMap { uid_t($0) }
                 sections.append((digits, ""))
             } else {
                 sections[sections.count - 1].text += line + "\n"
@@ -395,11 +398,13 @@ extension StartupWeight {
         }
         let perUser = sections.contains { $0.uid != nil }
         let chosen = sections.filter { perUser ? $0.uid == uid : true }.map(\.text).joined()
+        var seen = Set<String>()
         return BTMParser.parse(chosen).compactMap { r in
             guard r.type == "login item", let name = r.name else { return nil }
             let app = r.url.map { u in u.hasPrefix("file://") ? (URL(string: u)?.path ?? u) : u }
                 .map { $0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
-            return LoginItem(name: name, bundleID: r.bundleID, app: app, enabled: r.enabled)
+            let item = LoginItem(name: name, bundleID: r.bundleID, app: app, enabled: r.enabled)
+            return seen.insert(item.id).inserted ? item : nil
         }
     }
 
@@ -414,10 +419,19 @@ extension StartupWeight {
     public static func loginItemsPath(uid: uid_t) -> URL { DaemonPlan.logDir.appendingPathComponent("login-items-\(uid).json") }
 
     /// - owner: the user the file is for (root hands it over, readable by that user only).
+    /// Written to a 0600 file handed to its owner first, then renamed into place, so it's never readable by others.
     public static func save(loginItems: [LoginItem], to url: URL, owner: (uid: uid_t, gid: gid_t)?) throws {
-        try JSONEncoder().encode(loginItems).write(to: url, options: .atomic)
-        if let owner { chown(url.path, owner.uid, owner.gid) }
-        chmod(url.path, 0o600)
+        let data = try JSONEncoder().encode(loginItems)
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).\(getpid()).tmp")
+        unlink(tmp.path)
+        guard FileManager.default.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        if let owner { chown(tmp.path, owner.uid, owner.gid) }
+        guard rename(tmp.path, url.path) == 0 else {
+            unlink(tmp.path)
+            throw CocoaError(.fileWriteUnknown)
+        }
     }
 
     public static func readLoginItems(from url: URL) -> [LoginItem]? {

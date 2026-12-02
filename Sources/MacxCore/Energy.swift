@@ -46,11 +46,13 @@ public struct EnergyLedger: Codable, Sendable, Equatable {
         let start = Date(timeIntervalSince1970: (at.timeIntervalSince1970 / 3600).rounded(.down) * 3600)
         if hours.last?.start != start { hours.append(Hour(start: start, byApp: [:])) }
         for (pid, a) in after {
-            guard let b = before[pid], a.path == b.path, a.energy > b.energy else { continue }
+            guard !a.path.isEmpty, let b = before[pid], a.path == b.path, a.energy > b.energy else { continue }
             let name = SlowdownAdvisor.appBundle(of: a.path).map(SlowdownAdvisor.name(of:)) ?? (a.path as NSString).lastPathComponent
             hours[hours.count - 1].byApp[name, default: 0] += Double(a.energy - b.energy)
         }
-        if hours.count > Self.keep { hours.removeFirst(hours.count - Self.keep) }
+        // Hours with nothing recorded (the Mac asleep or off) have no bucket, so trim by time, not by count.
+        let oldest = start.addingTimeInterval(-Double(Self.keep - 1) * 3600)
+        hours.removeAll { $0.start < oldest }
     }
 
     /// Each app's share of all the energy in the ledger, biggest first.

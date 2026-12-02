@@ -43,7 +43,7 @@ public struct HeatHistory: Codable, Sendable, Equatable {
         guard level != .nominal, let before else { return Minute(at: at, level: level, swapUsed: swapUsed, top: []) }
         var byApp: [String: Double] = [:]
         for (pid, a) in after {
-            guard let b = before[pid], a.path == b.path, a.cpuNanos > b.cpuNanos else { continue }
+            guard !a.path.isEmpty, let b = before[pid], a.path == b.path, a.cpuNanos > b.cpuNanos else { continue }
             let name = SlowdownAdvisor.appBundle(of: a.path).map(SlowdownAdvisor.name(of:)) ?? (a.path as NSString).lastPathComponent
             byApp[name, default: 0] += Double(a.cpuNanos - b.cpuNanos) / 1e9
         }
@@ -58,25 +58,30 @@ public struct HeatHistory: Codable, Sendable, Equatable {
         minutes.removeAll { m.at.timeIntervalSince($0.at) > Self.keep }
     }
 
-    /// "Warm for 30 of the last 60 minutes, throttling for 6" and who did most of the work. Nil while it's been cool.
-    var parts: (heat: String, work: String?)? {
-        let warm = minutes.filter { $0.level != .nominal }.count
+    /// "Warm for 30 of the last 60 minutes, throttling for 6" and who did most of the work, as of `now`. Nil while
+    /// it's been cool, and when the watch hasn't added a minute for 3 minutes (stopped, paused, the Mac was off):
+    /// then it isn't "the last hour" any more. The span is the minutes actually recorded, at most 60.
+    func parts(now: Date) -> (heat: String, work: String?)? {
+        guard let newest = minutes.last, now.timeIntervalSince(newest.at) <= 180 else { return nil }
+        let recent = minutes.filter { now.timeIntervalSince($0.at) <= Self.keep }
+        let warm = recent.filter { $0.level != .nominal }.count
         guard warm > 0 else { return nil }
-        let throttling = minutes.filter { $0.level.isThrottling }.count
-        let heat = "Warm for \(warm) of the last 60 minutes" + (throttling > 0 ? ", throttling for \(throttling)" : "")
+        let throttling = recent.filter { $0.level.isThrottling }.count
+        let heat =
+            "Warm for \(warm) of the last \(min(60, recent.count)) minutes" + (throttling > 0 ? ", throttling for \(throttling)" : "")
         var total: [String: Double] = [:]
-        for m in minutes { for u in m.top { total[u.name, default: 0] += u.cpuSeconds } }
+        for m in recent { for u in m.top { total[u.name, default: 0] += u.cpuSeconds } }
         let names = total.filter { $0.value > 0 }.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(3)
             .map(\.key)
         return (heat, names.isEmpty ? nil : "Most of the work: " + names.joined(separator: ", ") + ".")
     }
 
     /// For `macx daemon status`: "Warm for 30 of the last 60 minutes, throttling for 6. Most of the work: Roblox, Discord."
-    public var sentence: String? { parts.map { $0.heat + "." + ($0.work.map { " " + $0 } ?? "") } }
+    public func sentence(now: Date = Date()) -> String? { parts(now: now).map { $0.heat + "." + ($0.work.map { " " + $0 } ?? "") } }
 
     /// For Why it's slow on the Performance tab.
-    public var insight: SlowdownAdvisor.Insight? {
-        parts.map {
+    public func insight(now: Date = Date()) -> SlowdownAdvisor.Insight? {
+        parts(now: now).map {
             SlowdownAdvisor.Insight(
                 kind: .lastHour, title: $0.heat,
                 advice: ($0.work.map { $0 + " " } ?? "") + "Recorded by the background watch, a minute at a time.")

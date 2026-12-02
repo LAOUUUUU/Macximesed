@@ -42,4 +42,16 @@ struct EnergyLedgerTests {
         // Billed energy is undocumented; only check the sampler sees this process.
         #expect(EnergySampler.snapshot()[getpid()] != nil)
     }
+
+    /// Review fix: hours with nothing recorded aren't kept as buckets, so trim by time, not by count.
+    @Test func bucketsOlderThanADayBeforeTheNewestGo() {
+        var l = EnergyLedger()
+        let start = Date(timeIntervalSince1970: 3600 * 1000)
+        l.add(before: [1: r(Self.roblox, 0)], after: [1: r(Self.roblox, 10)], at: start + 60)
+        l.add(before: [1: r(Self.roblox, 10)], after: [1: r(Self.roblox, 20)], at: start + 7 * 86_400)
+        #expect(l.hours.count == 1)
+        // Processes whose path couldn't be read aren't counted under a blank name.
+        l.add(before: [2: r("", 0)], after: [2: r("", 50)], at: start + 7 * 86_400 + 60)
+        #expect(!l.shares().contains { $0.name.isEmpty })
+    }
 }

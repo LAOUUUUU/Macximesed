@@ -14,11 +14,10 @@ case "$DEV" in
 *CommandLineTools*)
     if [ -z "${SDKROOT:-}" ]; then
         PROBE="$(mktemp -d)"
-        trap 'rm -rf "$PROBE"' EXIT
         printf 'import SwiftUI\nstruct V: View { @State var n = 0\n var body: some View { Text("\\(n)") } }\n' >"$PROBE/v.swift"
         if ! xcrun swiftc -typecheck "$PROBE/v.swift" >/dev/null 2>&1; then
-            # Newest first; the unversioned MacOSX.sdk is a link to one of these.
-            for sdk in $(ls -d "$DEV"/SDKs/MacOSX[0-9]*.sdk 2>/dev/null | sort -t X -k 3 -V -r); do
+            # Newest version first (sort -V on the whole path); the unversioned names are links to one of these.
+            for sdk in $(ls -d "$DEV"/SDKs/MacOSX[0-9]*.sdk 2>/dev/null | sort -V -r); do
                 [ -L "$sdk" ] && continue
                 if SDKROOT="$sdk" xcrun swiftc -typecheck "$PROBE/v.swift" >/dev/null 2>&1; then
                     export SDKROOT="$sdk"
@@ -27,6 +26,8 @@ case "$DEV" in
                 fi
             done
         fi
+        # Removed here: exec below replaces this shell, so a trap on EXIT would never run.
+        rm -rf "$PROBE"
     fi
     if [ "${1:-}" = "test" ] && [ -d "$DEV/usr/lib/swift/host/plugins/testing" ]; then
         EXTRA="-Xswiftc -plugin-path -Xswiftc $DEV/usr/lib/swift/host/plugins/testing"
@@ -35,7 +36,7 @@ case "$DEV" in
 esac
 
 if [ -n "$EXTRA" ]; then
-    cmd="$1"
+    cmd="${1:-}"
     shift
     # shellcheck disable=SC2086 # EXTRA is four words on purpose.
     exec swift "$cmd" $EXTRA "$@"

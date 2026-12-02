@@ -135,8 +135,24 @@ extension Clean {
             let data = try PropertyListSerialization.data(
                 fromPropertyList: ScheduledClean.plist(executable: exe, home: home), format: .xml, options: 0)
             try data.write(to: file, options: .atomic)
-            _ = try? ProcessRunner(timeout: 10).run("/bin/launchctl", ["bootout", "\(domain)/\(ScheduledClean.label)"])
-            _ = try ProcessRunner(timeout: 10).run("/bin/launchctl", ["bootstrap", domain, file.path])
+            // bootout returns before launchd has unloaded it, and bootstrapping too soon fails with error 5: wait, retry.
+            let target = "\(domain)/\(ScheduledClean.label)"
+            if Daemon.launchctl(["print", target]).status == 0 {
+                _ = Daemon.launchctl(["bootout", target])
+                for _ in 0..<25 where Daemon.launchctl(["print", target]).status == 0 { Thread.sleep(forTimeInterval: 0.2) }
+            }
+            var last = (status: Int32(0), output: "")
+            for attempt in 0..<4 {
+                if attempt > 0 { Thread.sleep(forTimeInterval: 0.5) }
+                last = Daemon.launchctl(["bootstrap", domain, file.path])
+                if last.status == 0 || Daemon.launchctl(["print", target]).status == 0 { break }
+            }
+            guard Daemon.launchctl(["print", target]).status == 0 else {
+                try? FileManager.default.removeItem(at: file)
+                throw UserError(
+                    "launchd didn't load the weekly clean (\(last.status)), so it's off. Try again in a moment, from the Mac itself rather than over SSH."
+                )
+            }
             print("Weekly clean: on. Every Sunday at 03:30 (or when the Mac next wakes) the Safe clean moves what it picks to the undo")
             print("folder, and what a weekly clean moved more than 14 days ago is deleted for good. Your own cleans are never deleted.")
             print("Its log: ~/Library/Logs/Macximesed/scheduled-clean.log   Off: macx clean --schedule off")

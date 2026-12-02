@@ -181,4 +181,18 @@ struct UndoStoreTests {
         #expect(allocatedSize(of: tmp.url.appendingPathComponent("d")) >= 10000)
         #expect(allocatedSize(of: tmp.url.appendingPathComponent("missing")) == 0)
     }
+
+    /// Review fix: a manifest whose id isn't its own folder's name is ignored, so purge and empty can't be pointed
+    /// outside the undo folder by an edited manifest.
+    @Test func aManifestNamingAnotherFolderIsIgnored() throws {
+        let tmp = try TempDir()
+        let root = tmp.url.appendingPathComponent("undo")
+        try tmp.file("a/x", "a")
+        let store = UndoStore(root: root, now: { Date(timeIntervalSince1970: 1) })
+        let batch = try store.stash([tmp.url.appendingPathComponent("a")], reason: "clean: x")
+        let manifest = root.appendingPathComponent(batch.id).appendingPathComponent("manifest.json")
+        let text = try String(contentsOf: manifest, encoding: .utf8).replacingOccurrences(of: batch.id, with: "../../victim")
+        try text.write(to: manifest, atomically: true, encoding: .utf8)
+        #expect(try store.batches().isEmpty)
+    }
 }

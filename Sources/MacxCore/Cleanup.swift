@@ -210,12 +210,24 @@ public enum ScheduledClean {
 
     /// Moves what the Safe tier picks by itself (known owners, nothing in use), then purges the weekly batches older
     /// than 14 days.
+    /// Tool caches a long build may be using right now (an overnight `cargo build`): listed and picked by hand only.
+    public static let handPickedOnly: Set<String> = ["cargo", "go"]
+
+    /// Purges first, so a cache that keeps failing to move can't stop the space coming back.
     public static func run(_ items: [CleanupItem], store: UndoStore) throws -> (moved: UndoBatch?, purged: [UndoBatch]) {
-        let chosen = CleanupCatalog.select(items, only: [], includeInUse: false, includeUnknown: false)
-        let moved =
-            chosen.isEmpty
-            ? nil : try store.stash(chosen.flatMap(\.paths), reason: reasonPrefix + chosen.map(\.id).joined(separator: ", "))
         let purged = try store.purge(olderThan: purgeAfter) { $0.reason.hasPrefix(reasonPrefix) }
+        let chosen = CleanupCatalog.select(items, only: [], includeInUse: false, includeUnknown: false).filter { item in
+            if case .tool(let t) = item.owner, handPickedOnly.contains(t) { return false }
+            return true
+        }
+        var moved: UndoBatch?
+        if !chosen.isEmpty {
+            do {
+                moved = try store.stash(chosen.flatMap(\.paths), reason: reasonPrefix + chosen.map(\.id).joined(separator: ", "))
+            } catch UndoError.nothingToStash {
+                moved = nil
+            }
+        }
         return (moved, purged)
     }
 }

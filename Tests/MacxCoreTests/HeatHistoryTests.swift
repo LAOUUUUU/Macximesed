@@ -38,17 +38,24 @@ struct HeatHistoryTests {
             h.add(HeatHistory.Minute(at: start + Double(i) * 60, level: level, swapUsed: nil, top: top))
         }
         #expect(h.minutes.count == 61)  // an hour back from the newest, both ends counted
-        #expect(h.sentence == "Warm for 30 of the last 60 minutes, throttling for 6. Most of the work: Roblox, Discord.")
-        #expect(h.insight?.kind == .lastHour)
-        #expect(h.insight?.title == "Warm for 30 of the last 60 minutes, throttling for 6")
-        #expect(h.insight?.advice.hasPrefix("Most of the work: Roblox, Discord.") == true)
+        let now = start + 89 * 60 + 30
+        #expect(h.sentence(now: now) == "Warm for 30 of the last 60 minutes, throttling for 6. Most of the work: Roblox, Discord.")
+        #expect(h.insight(now: now)?.kind == .lastHour)
+        #expect(h.insight(now: now)?.title == "Warm for 30 of the last 60 minutes, throttling for 6")
+        #expect(h.insight(now: now)?.advice.hasPrefix("Most of the work: Roblox, Discord.") == true)
+        // Review fix: a history the watch stopped adding to isn't "the last hour" any more.
+        #expect(h.sentence(now: now + 10 * 60) == nil)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("macx-heat-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
         try h.write(to: file)
         #expect(HeatHistory.read(from: file)?.minutes.count == 61)
-        #expect(HeatHistory().sentence == nil)
+        #expect(HeatHistory().sentence(now: now) == nil)
         var cool = HeatHistory()
         cool.add(HeatHistory.Minute(at: start, level: .nominal, swapUsed: nil, top: []))
-        #expect(cool.sentence == nil)
+        #expect(cool.sentence(now: start) == nil)
+        // Just after the watch started: only the minutes it has seen.
+        var fresh = HeatHistory()
+        for i in 0..<10 { fresh.add(HeatHistory.Minute(at: start + Double(i) * 60, level: .fair, swapUsed: nil, top: [])) }
+        #expect(fresh.sentence(now: start + 9 * 60) == "Warm for 10 of the last 10 minutes.")
     }
 }

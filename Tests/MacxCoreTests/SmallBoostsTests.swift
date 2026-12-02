@@ -323,4 +323,30 @@ struct SmallBoostsTests {
         #expect(StartupWeight.readLoginItems(from: file) == mine)
         #expect(StartupWeight.loginItemsPath(uid: 501).lastPathComponent == "login-items-501.json")
     }
+
+    /// Review fixes: a login item *named* like a section header doesn't start a section, and an item listed twice
+    /// shows once.
+    @Test func theDumpsSectionHeadersAreRealHeadersAndDuplicatesGo() {
+        let dump = """
+            ========================
+             Records for UID 501 : 1234
+            ========================
+             #1:
+                             Name: Records for UID 99
+                             Type: login item (0x4)
+                      Disposition: [enabled, allowed, notified] (0xb)
+                              URL: file:///Applications/Tricky.app/
+             #2:
+                             Name: Opal
+                             Type: login item (0x4)
+                      Disposition: [enabled, allowed, notified] (0xb)
+                              URL: file:///Applications/Opal.app/
+             #3:
+                             Name: Opal
+                             Type: login item (0x4)
+                      Disposition: [enabled, allowed, notified] (0xb)
+                              URL: file:///Applications/Opal.app/
+            """
+        #expect(StartupWeight.loginItems(fromDump: dump, uid: 501).map(\.name) == ["Records for UID 99", "Opal"])
+    }
 }

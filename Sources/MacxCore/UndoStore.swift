@@ -84,8 +84,11 @@ public struct UndoStore: Sendable {
     public func batches() throws -> [UndoBatch] {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: root.path) else { return [] }
-        return names.compactMap { try? read(root.appendingPathComponent($0, isDirectory: true)) }
-            .sorted { $0.createdAt < $1.createdAt }
+        // A manifest must name its own folder: purge and empty delete by id, so an edited one can't point elsewhere.
+        return names.compactMap { name in
+            (try? read(root.appendingPathComponent(name, isDirectory: true))).flatMap { $0.id == name ? $0 : nil }
+        }
+        .sorted { $0.createdAt < $1.createdAt }
     }
 
     public func restore(id: String) throws -> RestoreResult {
@@ -123,8 +126,8 @@ public struct UndoStore: Sendable {
     }
 
     /// Permanently deletes batches older than `age` seconds. This is the only place anything is really deleted.
-    @discardableResult
     /// - matching: only batches this says yes to (the weekly clean purges only its own).
+    @discardableResult
     public func purge(olderThan age: TimeInterval, matching: (UndoBatch) -> Bool = { _ in true }) throws -> [UndoBatch] {
         let cutoff = now().addingTimeInterval(-age)
         let old = try batches().filter { $0.createdAt < cutoff && matching($0) }

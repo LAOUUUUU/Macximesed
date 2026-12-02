@@ -242,7 +242,7 @@ struct PerformanceView: View {
                 .padding(.vertical, 9)
                 .background(alignment: .bottom) { Hairline() }
             }
-            ForEach(loginCosts, id: \.item.name) { c in
+            ForEach(loginCosts, id: \.item.id) { c in
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(c.item.name).font(Fonts.sans(13.5)).lineLimit(1)
@@ -535,10 +535,14 @@ struct PerformanceView: View {
             if diskReadAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true {
                 diskFree = DiskUsage.startupVolume().map { 1 - $0.usedFraction }
                 diskReadAt = Date()
-                let heat = HeatHistory.read()?.insight
+                let heat = HeatHistory.read()?.insight()
                 if heat != lastHour { lastHour = heat }
+                // The watch lists login items hourly; pick up a new list while the page is open.
+                let items = StartupWeight.readLoginItems(from: StartupWeight.loginItemsPath(uid: getuid()))
+                if items != loginItems { loginItems = items }
             }
-            swapTrend.record(time: Date(), swapUsed: memory?.swapUsedBytes ?? 0, uses: found)
+            // No reading, no record: a 0 would make the next good one look like a jump.
+            if let swap = memory?.swapUsedBytes { swapTrend.record(time: Date(), swapUsed: swap, uses: found) }
             var next = SlowdownAdvisor.explain(
                 uses: found, front: FrontApp.shared.lastPath, ownApp: Self.ownApp, selfPID: getpid(), shown: Set(insights.map(\.id)),
                 running: NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.path },
@@ -566,8 +570,8 @@ struct PerformanceView: View {
             if let loginItems, !found.isEmpty {
                 let ranked = StartupWeight.rank(loginItems: loginItems, uses: found)
                 // Same order as when the page opened, like the agents.
-                let order = loginCosts.isEmpty ? ranked.map(\.item.name) : loginCosts.map(\.item.name)
-                loginCosts = ranked.sorted { (order.firstIndex(of: $0.item.name) ?? .max) < (order.firstIndex(of: $1.item.name) ?? .max) }
+                let order = loginCosts.isEmpty ? ranked.map(\.item.id) : loginCosts.map(\.item.id)
+                loginCosts = ranked.sorted { (order.firstIndex(of: $0.item.id) ?? .max) < (order.firstIndex(of: $1.item.id) ?? .max) }
             }
             // Only when it changed: writing the page's own state makes SwiftUI rebuild every section.
             let boosted = TweakLedger.load(at: Boost.defaultLedger) != nil
