@@ -41,11 +41,11 @@ Run a suspicious file in a throwaway macOS VM with no network, judge it on the r
 - [x] `macx check` and `macx guard inspect` suggest the chamber for scripts they rate *Be careful* or *partly unknown*. `guard inspect` hands it the copy it inspected, saved in a private folder (2026-11-24).
 
 ## Detonation chamber phase 2 (Lao picked all four 2026-11-24; [brief](research/detonation-chamber/PHASE2.md))
-Skeleton on dev: `ChamberNet.swift` (request log, `uploads-stolen-data`, `waits-before-acting`, `--follow` limits), `ChamberPackage.swift` (finds pre/postinstall scripts), `chamber run --follow` and `.pkg` say "not built yet", `scripts/eval/chamber-art.sh` writes the 22 test scripts.
-- [ ] 1. Python and Perl scripts allowed; `sleep` stand-in that records and returns.
-- [ ] 2. Fake-internet recorder in the `curl`/`wget`/`nscurl` stand-ins (agent prints `/tmp/macx-requests`), then `--follow` rounds.
-- [ ] 3. `.pkg`: expand, run each script as Installer would.
-- [ ] 4. Chamber ART run on the Mac, score against `chamber-art-tests.txt`, fix misses.
+Steps 1-4 built 2026-12-01/02 on branch `claude/chamber-phase2` (not merged), each with a real boot on Lao's Mac (M3) through a MacxCore probe: the `macx` target needs Xcode for SwiftUI's `@State` on SDK 27.2, so the full build is CI's.
+- [x] 1. Python 3.14 and Perl 5.42 pinned in (manifests re-pinned: linux-virt 6.18.66, 70 MB); `sleep` stand-in, `waits-before-acting`; records and trace in `/var/macx/records`; older installs say "out of date".
+- [x] 2. Fake-internet recorder (one POSIX sh script for `curl`/`wget`/`nscurl`), `uploads-stolen-data`, `downloads-next-stage`, bait marker (ditto/zip pack into tar); `--follow` (3 rounds, 10 URLs, never private addresses). Real boot: ART's `echo-art-fish.sh` fetched from GitHub and run in round 2.
+- [x] 3. `.pkg`: `pkgutil --expand`, scripts as Installer runs them in `/private/tmp/PKInstallSandbox.macx`, payload as empty files, file-check verdict alongside. Found by the boot: forked children's writes before exec weren't counted (fixed).
+- [x] 4. Chamber ART on the Mac: run 1 11/18, run 3 **18/18, 0/4 false alarms** ([results](research/evaluation/chamber-art-results.md)).
 - [ ] 5. `LD_PRELOAD` sleep shim for Python/Perl (riskiest, last).
 
 ## Check on macOS 27.3 (expected early December 2026)

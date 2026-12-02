@@ -58,3 +58,13 @@ Each step is test-first (CPIO image contents, the stand-ins' records, verdict ru
 
 ## What needs Lao
 Nothing to set up. `--follow` contacts the attacker's server only when you ask for it on a given run.
+
+## Built (steps 1-4, 2026-12-02, branch `claude/chamber-phase2`)
+Where the build differs from this brief:
+- **Python and Perl weren't in the image** (the manifest had bash, zsh and strace only). They're pinned now, which re-pinned everything to Alpine's current packages (linux-virt 6.18.66); the download went from 50 to 70 MB. The install stamp records the file list, so an older chamber says it's out of date.
+- **Answers** are numbered files with an `index` of URLs, read with the shell alone, not files named by the URL's SHA-256 (no `sha256sum` exec in the trace).
+- **`--follow` never fetches this Mac or a private network**: by name (`localhost`, `.local`, single-label names), by address in any notation `inet_aton` takes, by DNS answer and by redirect. Otherwise round 2 could read a page on the local network and round 3 could send it out in a URL.
+- **Bait files carry a marker**, and `ditto -c` and `zip` pack into an uncompressed tar, so an uploaded copy is recognised (`carries: bait`). The `security` stand-in's secrets carry it too.
+- **Packages:** `$1` is `~/Downloads/NAME.pkg` in the guest (an empty file), `$2` is the component's `install-location`; scripts run from `/private/tmp/PKInstallSandbox.macx` (the agent mounts a fresh `/tmp`), and every script runs even after one fails, to see more than Installer would.
+- **More than the brief:** `changes-shell-startup` (medium) and `new-cron-job` (high), `sqlite3` and `crontab` stand-ins, `strace -y` (folder handles named), and the sample's tree built from every parent link. All came from the Atomic Red Team run ([results](../evaluation/chamber-art-results.md)).
+- Step 5 (the `LD_PRELOAD` sleep shim) isn't built.
