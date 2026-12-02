@@ -216,7 +216,7 @@ public enum Verdict: String, Sendable, Comparable {
 
     /// Findings that mean "couldn't see", not "saw something bad".
     public static let unknownRules: Set<String> = [
-        "runs-unresolved-code", "computed-download", "downloads-program-to-run", "runs-generated-script",
+        "runs-unresolved-code", "computed-download", "downloads-program-to-run", "runs-generated-script", "run-only-applescript",
     ]
 
     static func from(_ findings: [CheckFinding]) -> Verdict {
@@ -298,6 +298,9 @@ public struct FileChecker: Sendable {
         func add(_ rule: String, _ severity: Severity, _ title: String, _ detail: String? = nil) {
             r.findings.append(CheckFinding(rule: rule, severity: severity, title: title, detail: detail))
         }
+        // What the name and the bytes say before anything else: a disguise is a finding whatever the file turns out to be.
+        r.findings += NameCheck.findings(url.lastPathComponent)
+        r.findings += disguiseFindings(url, kind: kind)
 
         switch kind {
         case .app:
@@ -305,6 +308,15 @@ public struct FileChecker: Sendable {
             r.gatekeeper = gatekeeper.assess(url.path, kind: .execute)
             r.sha256 = mainExecutable(of: url).flatMap(Self.hashFile)
             r.installs = appInstalls(url)
+            // An AppleScript app is its script: read it like a .scpt.
+            let main = url.appendingPathComponent("Contents/Resources/Scripts/main.scpt")
+            if FileManager.default.fileExists(atPath: main.path) {
+                r.findings += appleScriptFindings(main, downloaded: r.quarantine != nil).map {
+                    var f = $0
+                    f.detail = "main.scpt in the app" + ($0.detail.map { ": \($0)" } ?? "")
+                    return f
+                }
+            }
         case .machO:
             r.signature = signatures.check(url.path)
             r.sha256 = Self.hashFile(url)
@@ -327,15 +339,18 @@ public struct FileChecker: Sendable {
             if depth < 2 { r.inner = folderContents(url).map { check($0, depth: depth + 1) } }
         case .script, .text:
             r.sha256 = Self.hashFile(url)
-            if let text = try? String(contentsOf: url, encoding: .utf8) { r.findings += scan(text: text) }
+            if let text = try? String(contentsOf: url, encoding: .utf8) {
+                r.findings += scan(text: text)
+                if kind == .script {
+                    r.findings += ScriptDisguise.findings(text, appleScript: url.pathExtension.lowercased() == "applescript")
+                }
+            }
             if kind == .script, ["command", "tool"].contains(url.pathExtension.lowercased()) {
                 add("opens-terminal", .low, "Runs in Terminal as soon as it's double-clicked")
             }
         case .appleScript:
             r.sha256 = Self.hashFile(url)
-            if let out = ProcessRunner.capture("/usr/bin/osadecompile", [url.path]), out.status == 0 {
-                r.findings += scan(text: out.stdout)
-            }
+            r.findings += appleScriptFindings(url, downloaded: r.quarantine != nil)
         case .other:
             r.sha256 = Self.hashFile(url)
         }
