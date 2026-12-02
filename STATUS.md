@@ -54,7 +54,7 @@ Known-bad sites, where a download came from, disguised files. Built on branch `c
 - [x] Download origin from the file's own `kMDItemWhereFroms`, shown as From; IP, file-drop, page-made, type-mismatch and plain-http rules.
 - [x] Bad-site list: signed `indicatorFeed` (curated reports, TweetFeed CC0, Feodo Tracker CC0; popular sites left out), built at releases by `make-indicators.py`, looked up in check, the Downloads watch, guard, guard inspect and the network follower.
 - [x] `scripts/eval/disguise.sh` (2026-12-02): 18 of 18 simulated disguises caught, 14 of 14 controls quiet.
-- [ ] Coordinator: the live watch's exec-rule lookup is its own commit (it touches `Watch.swift`); take it or drop it.
+- [ ] Coordinator: the live watch's exec-rule lookup is two commits of their own (4276a60 and its review fix abc1160, both touch `Watch.swift`); take both or drop both.
 - [ ] Lao: pause the watch for the static eval (`sudo macx daemon pause --for 30m`; its commands hold curl-to-shell text), then `scripts/eval/static.sh`.
 - [ ] Lao: run `scripts/eval/real-files.sh` in Terminal.app (counts only) and keep each rule within the budget in the brief.
 - [ ] Lao: ask abuse.ch/Spamhaus in writing about URLhaus/ThreatFox in the public list and the MalwareBazaar hashes already in the hash feed (their terms forbid derivative works without consent).
