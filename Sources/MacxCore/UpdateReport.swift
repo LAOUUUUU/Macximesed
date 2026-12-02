@@ -7,6 +7,13 @@ public enum HashFeedLine {
     }
 }
 
+/// The bad-site list line `macx update` prints.
+public enum IndicatorFeedLine {
+    public static func text(count: Int) -> String {
+        "Bad-site list: \(count) \(count == 1 ? "site or address" : "sites and addresses") (checked offline)."
+    }
+}
+
 /// What the Mac app shows after running `macx update` (or `--check`): the version news comes first, the hash feed
 /// line goes behind the ⓘ. The app runs the CLI so updating has one code path.
 public struct UpdateReport: Sendable, Equatable {
@@ -24,7 +31,8 @@ public struct UpdateReport: Sendable, Equatable {
 
     public static func parse(_ output: String, exitCode: Int32) -> UpdateReport {
         let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let feed = lines.first { $0.hasPrefix("Malware hash feed:") }
+        let feedLines = lines.filter { $0.hasPrefix("Malware hash feed:") || $0.hasPrefix("Bad-site list:") }
+        let feed = feedLines.isEmpty ? nil : feedLines.joined(separator: "\n")
         let warnings = lines.filter { $0.contains("rollback attempt") || $0.hasPrefix("Warning:") }
         if exitCode != 0 {
             let last = lines.last.map { $0.hasPrefix("Error: ") ? String($0.dropFirst(7)) : $0 } ?? "Couldn't check."

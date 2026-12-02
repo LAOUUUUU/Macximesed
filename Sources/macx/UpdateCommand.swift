@@ -30,6 +30,7 @@ enum UpdateCheck {
         }
         let channel = signed.channel
         do { _ = try HashFeed.refresh(from: signed) } catch { Log.warning("update", "hash feed not refreshed: \(error)") }
+        do { _ = try IndicatorFeed.refresh(from: signed) } catch { Log.warning("update", "bad-site list not refreshed: \(error)") }
         let beta = Update.fetchBetaIfChosen(state: state, timeout: 4)
         let installed = BuildVersion.current
         let decision = UpdateDecision.decide(stable: channel, beta: beta, installed: installed, state: state, now: now)
@@ -136,6 +137,9 @@ struct Update: ParsableCommand {
         decision.warnings.forEach { print($0) }
         if state.channel == .beta, beta == nil { print("Warning: the beta file couldn't be read, so only stable releases were checked.") }
         if let feed = try? HashFeed.refresh(from: signed) { print(HashFeedLine.text(count: feed.count)) }
+        if signed.channel.indicatorFeed != nil, let list = try? IndicatorFeed.refresh(from: signed) {
+            print(IndicatorFeedLine.text(count: list.count))
+        }
 
         switch decision.action {
         case .none:
