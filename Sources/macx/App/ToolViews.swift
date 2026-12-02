@@ -185,7 +185,8 @@ struct StartupView: View {
                 model.startupHasBaseline = old != nil
                 model.startupAdded = addedKeys
                 model.startupCount = found.count
-                let flagged = Set(f.map(\.item.key)).count
+                // The same count as the page's "needs a look": medium and up.
+                let flagged = Set(f.filter { $0.severity >= .medium }.map(\.item.key)).count
                 model.end(job, "Startup items: \(found.count), \(flagged) to look at")
             }
         }
@@ -745,6 +746,8 @@ struct AppsView: View {
                 sentence: note
                     ?? (model.appsSkipped > 0 ? "\(model.appsSkipped) in guarded folders were skipped (Full Disk Access is off)." : nil)
             ) {
+                // Said on screen too: the switch alone gave no clue what it filters.
+                Text("Unused for 90 days only").font(Fonts.sans(12)).foregroundStyle(Ink.grey).accessibilityHidden(true)
                 TwoState(label: "Unused for 90 days only", isOn: unusedOnly) { unusedOnly = $0 }
                     .help("Only apps not opened for 90 days")
             }

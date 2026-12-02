@@ -486,6 +486,12 @@ final class Snapshots {
     func start() {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         delegate.showWindow(.protection)
+        // `MACX_APP_SNAPSHOT_SIZE=1180x2200`: a taller window, so long pages (Performance) are drawn whole.
+        if let size = ProcessInfo.processInfo.environment["MACX_APP_SNAPSHOT_SIZE"]?.split(separator: "x").compactMap({ Double($0) }),
+            size.count == 2
+        {
+            delegate.window?.setContentSize(NSSize(width: size[0], height: size[1]))
+        }
         if let v = ProcessInfo.processInfo.environment["MACX_APP_SNAPSHOT_UPDATE"] {
             delegate.model.updateAvailable = v
             delegate.model.updatePrompt = v
@@ -538,7 +544,9 @@ final class Snapshots {
                 if let view = self.delegate.window?.contentView { self.save(view, name + "-running") }
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (name.isEmpty ? 0.5 : slow ? 9 : 2.5)) {
+        // Performance samples every 2 s and its sections ease in after the first sample: wait for two.
+        let wait = name.isEmpty ? 0.5 : slow ? 9 : name.hasSuffix("performance") ? 5.5 : 2.5
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
             if name.hasSuffix("menu-panel") {
                 let host = NSHostingView(rootView: MenuPanelView(model: self.delegate.model, open: { _ in }, close: {}))
                 host.frame = NSRect(origin: .zero, size: host.fittingSize)
@@ -555,13 +563,35 @@ final class Snapshots {
                 }
                 return
             }
-            if !name.isEmpty, let view = self.delegate.window?.contentView { self.save(view, name) }
+            if !name.isEmpty, let view = self.delegate.window?.contentView {
+                self.save(view, name)
+                // Long pages: also the whole scrolled content, past the bottom of the window.
+                if name.hasSuffix("performance"),
+                    let doc = Self.scrollViews(in: view).max(by: { $0.frame.height < $1.frame.height })?.documentView
+                {
+                    self.save(doc, name + "-full", paper: self.delegate.window?.backgroundColor)
+                }
+            }
             self.run(steps, i + 1)
         }
     }
 
-    func save(_ view: NSView, _ name: String) {
+    static func scrollViews(in view: NSView) -> [NSScrollView] {
+        (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews(in:))
+    }
+
+    /// - paper: drawn first, for a view with no background of its own (a scroll view's content).
+    func save(_ view: NSView, _ name: String, paper: NSColor? = nil) {
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        if let paper, let context = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                paper.setFill()
+                NSRect(origin: .zero, size: rep.size).fill()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
         view.cacheDisplay(in: view.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
     }

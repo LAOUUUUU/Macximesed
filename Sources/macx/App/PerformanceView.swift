@@ -15,6 +15,11 @@ struct PerformanceView: View {
     @State private var quitting: SlowdownAdvisor.Insight?
     @State private var diskFree: Double?
     @State private var diskReadAt: Date?
+    @State private var facts: SmallBoosts.Facts?
+    @State private var factsReadAt: Date?
+    @State private var boosts: [SmallBoosts.Note] = []
+    @State private var agents: [StartupWeight.Agent]?
+    @State private var agentCosts: [StartupWeight.Cost] = []
     @State private var byMemory = false
     @State private var boostOn = TweakLedger.load(at: Boost.defaultLedger) != nil
     @State private var applied = Set(Tune.applied())
@@ -78,11 +83,13 @@ struct PerformanceView: View {
                     if let note { Text(note).font(Fonts.sans(13)).foregroundStyle(Ink.grey).padding(.top, 18).transition(.opacity) }
                     if !insights.isEmpty { whySlow.transition(.opacity) }
                     live.reveal(0)
+                    if !boosts.isEmpty { smallBoosts.transition(.opacity) }
                     tune.reveal(1)
-                    whilePlaying.reveal(2)
-                    gamesSection.reveal(3)
-                    gameTips.reveal(4)
-                    RiskySection(model: model).reveal(5)
+                    if !agentCosts.isEmpty { startsAtLogin.reveal(2) }
+                    whilePlaying.reveal(3)
+                    gamesSection.reveal(4)
+                    gameTips.reveal(5)
+                    RiskySection(model: model).reveal(6)
                 }
                 .padding(.horizontal, 48).padding(.bottom, 32)
             }
@@ -91,6 +98,7 @@ struct PerformanceView: View {
         .motion(value: note)
         .task { await sample() }
         .task { if games == nil { loadGames() } }
+        .task { if agents == nil { await loadAgents() } }
     }
 
     // MARK: Live
@@ -149,11 +157,84 @@ struct PerformanceView: View {
                     if i.appPath != nil {
                         Button("Quit…") { quitting = i }.buttonStyle(PlainButtonStyle(kind: .secondary))
                     }
+                    if let pane = i.settings { settingsButton(pane) }
                 }
                 .padding(.vertical, 9)
                 .background(alignment: .bottom) { Hairline() }
             }
         }
+    }
+
+    // MARK: Small boosts
+
+    var smallBoosts: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header(
+                "Small boosts",
+                info:
+                    "Things that cost a little heat or memory all the time. macx only reads them and opens the Settings pane; the choice is yours."
+            )
+            ForEach(boosts) { n in
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(n.title).font(Fonts.sans(13.5))
+                        Text(n.detail).font(Fonts.sans(12)).foregroundStyle(Ink.grey).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    if let pane = n.settings { settingsButton(pane) }
+                }
+                .padding(.vertical, 9)
+                .background(alignment: .bottom) { Hairline() }
+            }
+        }
+    }
+
+    func settingsButton(_ pane: SettingsPane) -> some View {
+        Button("Open \(pane.title)") { NSWorkspace.shared.open(pane.url) }.buttonStyle(PlainButtonStyle(kind: .secondary))
+            .fixedSize()
+    }
+
+    // MARK: Starts at login
+
+    var startsAtLogin: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header(
+                "Starts at login",
+                info:
+                    "Launch agents from other apps start with your login. Biggest first, by what each one's program is using now. Off stops it starting from your next login (it keeps running until then), and On puts it back. Login items and computer-wide daemons are on the Startup items page."
+            )
+            ForEach(agentCosts.prefix(5), id: \.agent.label) { c in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(c.agent.name).font(Fonts.sans(13.5)).lineLimit(1)
+                        Text(c.agent.label).font(Fonts.mono(11)).foregroundStyle(Ink.grey).lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer()
+                    Text(c.processes == 0 ? "not running" : "\(formatMemory(c.memoryBytes)) now").font(Fonts.mono(12))
+                        .foregroundStyle(Ink.grey)
+                    TwoState(label: "\(c.agent.name) at login", isOn: !applied.contains("agent:" + c.agent.label)) { on in
+                        setAgent(c.agent, startsAtLogin: on)
+                    }
+                    .disabled(busy != nil)
+                }
+                .padding(.vertical, 9)
+                .background(alignment: .bottom) { Hairline() }
+            }
+            HStack(spacing: 10) {
+                Button("All startup items") { model.section = .startup }.buttonStyle(PlainButtonStyle())
+                if agentCosts.count > 5 {
+                    Text("and \(agentCosts.count - 5) more launch agents").font(Fonts.sans(12)).foregroundStyle(Ink.grey)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 10)
+        }
+    }
+
+    func loadAgents() async {
+        let found = await Task.detached(priority: .utility) { StartupWeight.agents() }.value
+        agents = found
+        agentCosts = StartupWeight.rank(found, uses: allUses)
     }
 
     /// On the page, not on the section: the section can leave when the app calms down while the dialog is open.
@@ -314,6 +395,8 @@ struct PerformanceView: View {
                     }
                 }
             }
+            // Full width, so its hairline runs to the edge like every other row's.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 10)
             .background(alignment: .bottom) { Hairline() }
         }
@@ -404,6 +487,16 @@ struct PerformanceView: View {
                 running: NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.path },
                 memory: memory, onBattery: PowerSource.onBattery, diskFreeFraction: diskFree)
             if next.map(\.id) != insights.map(\.id) { Motion.animate { insights = next } } else { insights = next }
+            // A preference read and two IOKit lookups: every 10 s is plenty for brightness, charging and widgets.
+            if factsReadAt.map({ Date().timeIntervalSince($0) >= 10 }) ?? true {
+                facts = SmallBoosts.Facts.current(thermal: level)
+                factsReadAt = Date()
+            }
+            if let facts {
+                let notes = SmallBoosts.notes(facts, uses: found, displayName: Self.displayName)
+                if notes.map(\.id) != boosts.map(\.id) { Motion.animate { boosts = notes } } else { boosts = notes }
+            }
+            if let agents { agentCosts = StartupWeight.rank(agents, uses: found) }
             boostOn = TweakLedger.load(at: Boost.defaultLedger) != nil
         }
     }
@@ -428,6 +521,17 @@ struct PerformanceView: View {
 
     func boostOff() {
         run("Turning Boost off", ["boost", "off"]) { _, _ in boostOn = TweakLedger.load(at: Boost.defaultLedger) != nil }
+    }
+
+    /// `macx tune apply agent:LABEL` (off from the next login) or `tune undo` (back on).
+    func setAgent(_ a: StartupWeight.Agent, startsAtLogin: Bool) {
+        let id = "agent:" + a.label
+        run(
+            startsAtLogin ? "Letting \(a.name) start at login" : "Stopping \(a.name) from starting at login",
+            ["tune", startsAtLogin ? "undo" : "apply", id]
+        ) { _, _ in
+            Motion.animate { applied = Set(Tune.applied()) }
+        }
     }
 
     func setTweak(_ id: String, on: Bool) {
@@ -501,6 +605,15 @@ struct PerformanceView: View {
         p.standardError = FileHandle.nullDevice
         p.terminationHandler = { _ in Task { @MainActor in model.end(job, "Finished playing \(g.name); Boost is off") } }
         do { try p.run() } catch { model.end(job, "Couldn't start \(g.name)") }
+    }
+
+    /// Finder's name for an app ("Find My" for FindMy.app), remembered: the widgets note asks every 2 s.
+    static var displayNames: [String: String] = [:]
+    static func displayName(_ app: String) -> String {
+        if let n = displayNames[app] { return n }
+        let n = (FileManager.default.displayName(atPath: app) as NSString).deletingPathExtension
+        displayNames[app] = n
+        return n
     }
 
     /// Apps you could boost: regular apps that are running, except this one.

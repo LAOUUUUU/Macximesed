@@ -7,6 +7,13 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Added
 - **Why it's slow** on the Performance tab: plain-words reasons from what's busy right now (Photos analysing your library, a busy web page, video playing somewhere), with what actually helps. Apple's processes are matched by their exact path in /System and never stopped. Apps using 15%+ CPU while you're in another app get a **Quit…** button (an ordinary quit, after asking). The row is named after the running app Quit will ask (Steam, not "Steam Helper"), and that app's own processes count towards it. A reason stays until it drops below 10%, so it doesn't blink. The app you're in, the app around it (a launcher whose game window is in front) and Macximesed itself are never called background apps. Also notes tight memory, running on battery and a disk over 90% full (read once a minute). Spotlight and window drawing aren't explained: they run as other users, and the app can't read their CPU time.
 
+- **Small boosts on the Performance tab** (research/performance-v3/RESEARCH.md item 8, "a boost is a boost"), report only, each with a button that opens the Settings pane where you can change it:
+  - *Moving wallpaper:* Why it's slow names the Aerial wallpaper when it's using even 2% CPU (Aerials play when the Mac locks and unlocks, and as the screen saver), with *Open Wallpaper settings*.
+  - *Widgets:* while desktop widgets are shown, how many widget programs are running, whose they are (by Finder's app names) and the memory they hold (24 programs and 315 MB on a test Mac), with *Open Desktop & Dock settings*.
+  - *Brightness:* the built-in screen's brightness (read from IOKit) when it's 60% or more, or 40% or more while the Mac is warm, with *Open Displays settings*.
+  - *Charging heat:* charging while the Mac is warm, with Battery settings' Charge Limit (macOS 26.4 and later) and Optimized Battery Charging, and *Open Battery settings*.
+- **Starts at login** on the Performance tab: other apps' launch agents (yours and the computer-wide ones), biggest first by what each one's program is using now. Agents that only `open` an app at login are named and counted as that app (NGENUITY, not "open"). An On | Off switch turns one off from your next login with `macx tune apply agent:LABEL` and back with `tune undo`; *All startup items* goes to that page.
+
 - **Minecraft check** (`macx games minecraft`, and Game tips on the Performance tab): for each Prism Launcher and Modrinth App instance, whether Java is Apple-silicon native, whether its memory suits the pack (over half your RAM, or a big pack on too little), and which speed mods are missing for its loader. Reads only.
 - **Game tips:** your screen's refresh rate (games are capped there), and Roblox advice: use its own Maximum Frame Rate setting, no FPS unlockers.
 - **Pause backups while playing** (While playing, shown only when Time Machine has a backup disk): stops a running backup and pauses automatic ones until the game quits, only if they were on, checked afterwards. Done by the background watch, and put back if the watch stops.
@@ -15,9 +22,13 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 - **The background watch does far less work on a busy Mac:** file creates and renames that don't land directly in a folder the rules read (the launch-item folders, your Application Support and Downloads; most of eslogger's stream) are skipped with a byte search (about 1.5 µs) instead of a JSON decode (about 283 µs). The folder list comes from the rules themselves, and a test checks creates and renames in many more places where persistence can land (both shapes eslogger writes), so a new rule for another folder fails the tests until the list includes it. Every line eslogger sends still counts as a sign it's working. Every 5 minutes it hands freed memory back to macOS.
+- **Snapshots draw whole pages:** `MACX_APP_SNAPSHOT_SIZE=WxH` sets the window size, the Performance page waits for its second sample before it's drawn (it used to be caught mid-animation), and its whole scrolled content is saved too (`*-performance-full.png`).
 - **Closing the app window frees it:** the pages, their memory and their timers are dropped when you close the window, and rebuilt when you open it again.
 
 ### Fixed
+- **Startup items:** the status bar counted every finding ("2 to look at") while the page counted medium and up ("One needs a look"). Both count medium and up now.
+- **Apps:** the *Unused for 90 days only* switch in the header had no label on screen.
+- **Performance:** the SOCD row's line stopped at the end of its text instead of running across the page.
 - **Snappier pages:** switching pages is a short cross-fade instead of a slide (which made SwiftUI re-measure the whole page every frame), only the first dozen rows of a long list ease in, and the Performance tab updates its numbers every 2 s without animating the whole list. Page switches measure 0-75 ms in a debug build. `MACX_APP_SNAPSHOT` also writes each page's time to `timings.txt`.
 - **The app could crash on start when it wasn't running from inside Macximesed.app** (e.g. `macx app` from a development build): asking for the notification centre aborts the process there. Notifications are skipped in that case now, and the app no longer waits forever for a notification status it can't get. Crash report from 2026-11-24.
 

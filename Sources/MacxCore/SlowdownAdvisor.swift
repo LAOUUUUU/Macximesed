@@ -7,7 +7,7 @@ import IOKit.ps
 /// and WindowServer run as other users, so the app can't read their CPU time and doesn't try to explain them.
 public enum SlowdownAdvisor {
     public enum Kind: String, Sendable, Equatable, Hashable {
-        case photosAnalysis, webPage, videoDecoding, backgroundApp, memoryTight, onBattery, diskNearlyFull
+        case photosAnalysis, webPage, videoDecoding, movingWallpaper, backgroundApp, memoryTight, onBattery, diskNearlyFull
     }
 
     public struct Insight: Sendable, Equatable, Identifiable {
@@ -16,6 +16,8 @@ public enum SlowdownAdvisor {
         public var advice: String
         /// For a background app: the .app it belongs to, so the page can offer Quit.
         public var appPath: String?
+        /// The System Settings pane where you can change what this is about (macx only opens it).
+        public var settings: SettingsPane?
         public var id: String { kind.rawValue + (appPath ?? "") }
     }
 
@@ -24,7 +26,8 @@ public enum SlowdownAdvisor {
     /// Once shown, an insight stays until it drops below this, so one hovering near 15% doesn't blink every 2 s.
     static let calm: Double = 10
 
-    static let known: [(Kind, [String], String, String)] = [
+    /// Known Apple processes: kind, exact paths, title, advice, and the CPU (100% = one core) from which it's named.
+    static let known: [(kind: Kind, paths: [String], title: String, advice: String, from: Double)] = [
         (
             .photosAnalysis,
             [
@@ -32,7 +35,8 @@ public enum SlowdownAdvisor {
                 "/System/Library/PrivateFrameworks/MediaAnalysis.framework/Versions/A/mediaanalysisd",
             ],
             "Photos is analysing your library",
-            "It recognises faces, objects and text, and can run for hours after an update. Leave the Mac plugged in overnight and it finishes; quitting it doesn't help, macOS restarts it."
+            "It recognises faces, objects and text, and can run for hours after an update. Leave the Mac plugged in overnight and it finishes; quitting it doesn't help, macOS restarts it.",
+            busy
         ),
         (
             .webPage,
@@ -40,7 +44,8 @@ public enum SlowdownAdvisor {
                 "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent"
             ],
             "A web page is busy",
-            "A Safari tab, or a web view in an app, is doing a lot (video, ads, a heavy site). Closing that tab cools the Mac fastest."
+            "A Safari tab, or a web view in an app, is doing a lot (video, ads, a heavy site). Closing that tab cools the Mac fastest.",
+            busy
         ),
         (
             .videoDecoding,
@@ -48,7 +53,15 @@ public enum SlowdownAdvisor {
                 "/System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService"
             ],
             "Video is playing somewhere",
-            "A video still running in a tab or app, or a moving (Aerial) wallpaper. A still wallpaper saves GPU work all the time."
+            "A video still running in a tab or app, or a moving (Aerial) wallpaper. A still wallpaper saves GPU work all the time.",
+            busy
+        ),
+        (
+            .movingWallpaper,
+            ["/System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension"],
+            "The moving wallpaper is working",
+            "Aerial wallpapers play a video when the Mac locks and unlocks, and as the screen saver. A still picture costs nothing; it's your choice in Wallpaper settings.",
+            2
         ),
     ]
 
@@ -84,12 +97,19 @@ public enum SlowdownAdvisor {
         uses: [CPUUse], front: String?, ownApp: String? = nil, selfPID: Int32? = nil, shown: Set<String> = [], running: [String] = [],
         memory: MemoryState? = nil, onBattery: Bool = false, diskFreeFraction: Double? = nil
     ) -> [Insight] {
-        func over(_ cpu: Double, _ id: String) -> Bool { cpu >= (shown.contains(id) ? calm : busy) }
+        func over(_ cpu: Double, _ id: String, from: Double = busy) -> Bool {
+            cpu >= (shown.contains(id) ? from * calm / busy : from)
+        }
         func inside(_ path: String, _ bundle: String?) -> Bool { bundle.map { path == $0 || path.hasPrefix($0 + "/") } ?? false }
         var out: [Insight] = []
-        for (kind, paths, title, advice) in known {
-            let cpu = uses.filter { paths.contains($0.path) }.reduce(0) { $0 + $1.cpuPercent }
-            if over(cpu, kind.rawValue) { out.append(Insight(kind: kind, title: "\(title) (\(Int(cpu))%)", advice: advice)) }
+        for k in known {
+            let cpu = uses.filter { k.paths.contains($0.path) }.reduce(0) { $0 + $1.cpuPercent }
+            if over(cpu, k.kind.rawValue, from: k.from) {
+                out.append(
+                    Insight(
+                        kind: k.kind, title: "\(k.title) (\(Int(cpu.rounded()))%)", advice: k.advice,
+                        settings: k.kind == .movingWallpaper ? .wallpaper : nil))
+            }
         }
         // Apps working while you're in another one, helpers added up under their app.
         var byApp: [String: Double] = [:]
@@ -127,6 +147,25 @@ public enum SlowdownAdvisor {
                     advice: "macOS needs free space to swap memory to; a nearly full disk makes a busy Mac much slower. Clean frees some."))
         }
         return out
+    }
+}
+
+/// A System Settings pane macx can open for you (it never changes the setting itself).
+public enum SettingsPane: String, Sendable, Equatable {
+    case wallpaper = "com.apple.Wallpaper-Settings.extension"
+    case desktopAndDock = "com.apple.Desktop-Settings.extension"
+    case battery = "com.apple.Battery-Settings.extension"
+    case displays = "com.apple.Displays-Settings.extension"
+
+    public var url: URL { URL(string: "x-apple.systempreferences:" + rawValue)! }
+
+    public var title: String {
+        switch self {
+        case .wallpaper: "Wallpaper settings"
+        case .desktopAndDock: "Desktop & Dock settings"
+        case .battery: "Battery settings"
+        case .displays: "Displays settings"
+        }
     }
 }
 
