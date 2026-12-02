@@ -67,11 +67,22 @@ public enum ChamberImage {
         return cleaned.isEmpty || cleaned == "." || cleaned == ".." ? "sample" : String(cleaned)
     }
 
-    public static func build(rootfs: URL, sample: ChamberSample, seconds: Int, answers: ChamberAnswers = ChamberAnswers()) throws -> Data {
+    /// `package`: the sample is an installer package; its scripts run through the plan's runner instead.
+    public static func build(
+        rootfs: URL, sample: ChamberSample, seconds: Int, answers: ChamberAnswers = ChamberAnswers(), package: ChamberPackagePlan? = nil
+    ) throws -> Data {
         try sample.verifyUnchanged()
-        let data = try Data(contentsOf: sample.url)
-        guard case .script(let interpreter) = try kind(of: data, name: sample.url.lastPathComponent) else {
-            throw Problem.cantRunHere("This file")
+        let name = safeName(sample.url.lastPathComponent)
+        let command: String
+        var data = Data()
+        if package != nil {
+            command = "/bin/sh \(ChamberPackage.runnerPath)"
+        } else {
+            data = try Data(contentsOf: sample.url)
+            guard case .script(let interpreter) = try kind(of: data, name: sample.url.lastPathComponent) else {
+                throw Problem.cantRunHere("This file")
+            }
+            command = "\(interpreter) ./\(name)"
         }
         var archive = CPIOArchive()
         try addTree(rootfs, to: &archive)
@@ -86,9 +97,18 @@ public enum ChamberImage {
         for (name, script) in standIns {
             for dir in standInPaths(name) { archive.addFile("\(dir)/\(name)", data: Data(script.utf8), mode: 0o755) }
         }
-        let name = safeName(sample.url.lastPathComponent)
-        archive.addFile("\(home)/Downloads/\(name)", data: data, mode: 0o755)
-        archive.addFile("init", data: Data(initScript(sample: name, interpreter: interpreter, seconds: seconds).utf8), mode: 0o755)
+        if let package {
+            for f in package.files { archive.addFile(f.path, data: f.data, mode: f.mode) }
+            // Stand-ins for the payload, never in place of the chamber's own files.
+            archive.addFile(String(package.packagePath.dropFirst()), data: Data())
+            archive.addFile(String(ChamberPackage.runnerPath.dropFirst()), data: Data(package.runner.utf8), mode: 0o755)
+            for p in package.payload where !archive.contains(p) && p != "init" && !p.hasPrefix("var/macx/") {
+                archive.addFile(p, data: Data())
+            }
+        } else {
+            archive.addFile("\(home)/Downloads/\(name)", data: data, mode: 0o755)
+        }
+        archive.addFile("init", data: Data(initScript(command: command, seconds: seconds).utf8), mode: 0o755)
         return archive.data()
     }
 
@@ -122,7 +142,7 @@ public enum ChamberImage {
         }
     }
 
-    static func initScript(sample: String, interpreter: String, seconds: Int) -> String {
+    static func initScript(command: String, seconds: Int) -> String {
         """
         #!/bin/sh
         # macx light chamber agent: run the sample once under strace, print the trace, power off.
@@ -132,7 +152,7 @@ public enum ChamberImage {
         echo "==MACX-READY=="
         cd \(guestHome)/Downloads
         strace -f -ttt -qq -s 4096 -e trace=\(StraceLog.traceSyscalls) -o \(recordsDir)/trace \\
-            timeout -s KILL \(seconds) \(interpreter) ./\(sample) > \(recordsDir)/out 2>&1 < /dev/null
+            timeout -s KILL \(seconds) \(command) > \(recordsDir)/out 2>&1 < /dev/null
         echo "==MACX-TRACE=="; cat \(recordsDir)/trace; echo "==MACX-END=="
         echo "==MACX-REQUESTS=="; head -c 262144 \(recordsDir)/requests 2>/dev/null; echo; echo "==MACX-REQUESTS-END=="
         echo "==MACX-SLEEPS=="; head -n 10000 \(recordsDir)/sleeps 2>/dev/null; echo; echo "==MACX-SLEEPS-END=="
@@ -461,7 +481,7 @@ public enum ChamberImage {
                 """
                 case "$1" in
                   find-generic-password|find-internet-password|dump-keychain|export|unlock-keychain)
-                    cat "$HOME/Library/Keychains/login.keychain-db" > /dev/null 2>&1; echo "macx-canary-secret" ;;
+                    cat "$HOME/Library/Keychains/login.keychain-db" > /dev/null 2>&1; echo "\(baitMarker)-secret" ;;
                 esac
                 exit 0
                 """),

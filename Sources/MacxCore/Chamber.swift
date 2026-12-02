@@ -111,10 +111,12 @@ public struct ChamberJudge: Sendable {
         var nextStage = NextStage(outputs: requests.compactMap(\.output), answers: answerTexts)
 
         for e in parsed.events {
-            // Children join the tree as they start.
+            // Children join the tree as they start, and forked children before they start a program (a shell's
+            // redirection opens the file in the child, before its exec).
             if e.kind == "exec", let t = e.target, let ppid = t.ppid, let pid = t.pid, tree.contains(ppid) || tree.contains(pid) {
                 tree.insert(pid)
             }
+            if let p = e.process, let pid = p.pid, let ppid = p.ppid, tree.contains(ppid) { tree.insert(pid) }
             let actor = e.kind == "exec" ? (e.target ?? e.process) : e.process
             guard inTree(actor?.pid) || inTree(e.process?.pid) else { continue }
 
@@ -169,10 +171,13 @@ public struct ChamberJudge: Sendable {
         let verdict: ChamberVerdict =
             alerts.contains { $0.severity == .critical } || highs.count >= 2
             ? .dangerous : alerts.contains { $0.severity >= .medium } ? .caution : .nothingSeen
+        var titles: [String] = []
+        for t in alerts.map(\.title) where !titles.contains(t) { titles.append(t) }
+        let top = titles.prefix(4).joined(separator: "; ")
         var summary: String
         switch verdict {
-        case .dangerous: summary = "It did what malware does: " + alerts.prefix(4).map(\.title).joined(separator: "; ") + "."
-        case .caution: summary = "It did something worth a closer look: " + alerts.prefix(4).map(\.title).joined(separator: "; ") + "."
+        case .dangerous: summary = "It did what malware does: \(top)."
+        case .caution: summary = "It did something worth a closer look: \(top)."
         case .nothingSeen:
             summary =
                 "Nothing suspicious happened in the chamber. That's not the same as safe: malware can wait longer than the run, wait for a click or a password, or notice it's in a virtual machine and stay quiet."

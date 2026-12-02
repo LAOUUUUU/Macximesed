@@ -7,7 +7,7 @@ struct Chamber: ParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Run a suspicious script in a throwaway virtual machine and see what it does (the detonation chamber).",
         discussion: """
-            The light chamber is a tiny Linux VM (about 60 MB) with no network, no disk and nothing shared with this Mac. A script runs there once, with Mac-only commands replaced by stand-ins and bait files where a stealer looks (keychain, browser passwords, wallets). Everything it does is recorded and judged here. A bad result can quarantine the file into a restorable incident case. It runs scripts; Mac apps and programs keep the regular file checks (macx check). A clean result means nothing was seen, not that the file is safe.
+            The light chamber is a tiny Linux VM (about 130 MB) with no network, no disk and nothing shared with this Mac. A shell, Python or Perl script, or an installer package's install scripts, runs there once, with Mac-only commands replaced by stand-ins, waits skipped, a fake internet that writes down every request, and bait files where a stealer looks (keychain, browser passwords, wallets). Everything it does is recorded and judged here. A bad result can quarantine the file into a restorable incident case. Mac apps and programs keep the regular file checks (macx check). A clean result means nothing was seen, not that the file is safe.
             """,
         subcommands: [Status.self, Setup.self, Run.self, Remove.self],
         defaultSubcommand: Status.self
@@ -37,7 +37,7 @@ struct Chamber: ParsableCommand {
     }
 
     struct Setup: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Download, check and unpack the chamber (about 50 MB, once).")
+        static let configuration = CommandConfiguration(abstract: "Download, check and unpack the chamber (about 70 MB, once).")
         @Flag(name: .shortAndLong, help: "Don't ask before downloading.") var yes = false
 
         func run() throws {
@@ -52,7 +52,7 @@ struct Chamber: ParsableCommand {
             print(
                 "Download: \(String(format: "%.1f", Double(plan.downloadBytes) / 1e6)) MB from dl-cdn.alpinelinux.org. Every file is checked against its SHA-256 pinned in macx before it's used."
             )
-            print("Stored in: \(setup.store.root.path) (about 60 MB after unpacking)")
+            print("Stored in: \(setup.store.root.path) (about 130 MB after unpacking)")
             if let mirror { print("Reading the files from \(mirror.path) instead of downloading (MACX_CHAMBER_MIRROR).") }
             guard yes || askYes("Download and set it up?") else {
                 print("Nothing downloaded.")
@@ -69,7 +69,7 @@ struct Chamber: ParsableCommand {
 
     struct Run: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Run a script in the chamber and judge what it did.")
-        @Argument(help: "The script to run.", completion: .file()) var file: String
+        @Argument(help: "The script or installer package (.pkg) to run.", completion: .file()) var file: String
         @Option(help: "Seconds the script may run (5-300).") var seconds: Int = 60
         @Flag(name: .shortAndLong, help: "Quarantine without asking when the verdict is DON'T OPEN THIS.") var yes = false
         @Flag(help: "Never quarantine, just report.") var noQuarantine = false
@@ -82,10 +82,6 @@ struct Chamber: ParsableCommand {
         func run() throws {
             setvbuf(stdout, nil, _IOLBF, 0)
             guard (5...300).contains(seconds) else { throw UserError("--seconds must be between 5 and 300.") }
-            if (file as NSString).pathExtension.lowercased() == "pkg" {
-                throw UserError(
-                    ChamberPhase2Error.notBuiltYet("Running a package's install scripts").description + " Meanwhile: macx check \(file)")
-            }
             let url = URL(fileURLWithPath: (file as NSString).expandingTildeInPath)
             if let pinned = try? ChamberSample(pinning: url) { print("\(url.lastPathComponent)  SHA-256 \(pinned.sha256)") }
             if ChamberSession.isSetUp() { print("Running it in the chamber (no network, \(seconds) s at most)...") }
@@ -114,6 +110,7 @@ struct Chamber: ParsableCommand {
             }
             let (sample, report) = (outcome.sample, outcome.report)
             Self.show(outcome)
+            if outcome.package != nil { Self.showFileCheck(url) }
 
             guard report.verdict != .nothingSeen, !noQuarantine else {
                 if report.verdict == .dangerous { throw ExitCode(2) }
@@ -128,6 +125,16 @@ struct Chamber: ParsableCommand {
             if report.verdict == .dangerous { throw ExitCode(2) }
         }
 
+        /// A package's script verdict sits next to the file check's verdict for the same file.
+        static func showFileCheck(_ url: URL) {
+            let checker = FileChecker(signatures: GuardedSignatureChecker(), lookup: HashFeed.loadCached())
+            guard let r = try? checker.check(url) else { return }
+            Swift.print("\nThe file check (macx check) on the package itself: \(r.verdict.rawValue)")
+            for f in r.findings.sorted(by: { $0.severity > $1.severity }).prefix(5) {
+                Swift.print("  \(f.severity.label.padding(toLength: 8, withPad: " ", startingAt: 0)) \(f.title)")
+            }
+        }
+
         static func show(_ o: ChamberSession.Outcome) {
             let (r, run) = (o.report, o.run)
             let rounds = o.rounds > 1 ? ", \(o.rounds) rounds" : ""
@@ -139,6 +146,13 @@ struct Chamber: ParsableCommand {
                 if let d = a.detail, !d.isEmpty { Swift.print("           \(d.prefix(200))") }
             }
             Swift.print("\n\(r.summary)")
+            if let p = o.package {
+                Swift.print("\nInstall scripts run the way Installer runs them (as root): \(p.scripts.joined(separator: ", ")).")
+                for s in p.skipped { Swift.print("  Couldn't run \(s).") }
+                Swift.print(
+                    "The payload's \(p.payloadFiles) files were in place as empty files: the apps and programs in a package can't run in the light chamber."
+                )
+            }
             if !o.fetched.isEmpty {
                 Swift.print("\nFetched for --follow (each server that answered saw a request from your IP):")
                 for f in o.fetched {

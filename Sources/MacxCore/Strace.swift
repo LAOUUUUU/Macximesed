@@ -103,6 +103,11 @@ public enum StraceLog {
                 events.append(e)
             }
         }
+        // A child's first lines can come before its parent's clone result: give them their parent afterwards.
+        for i in events.indices {
+            if let pid = events[i].process?.pid, events[i].process?.ppid == nil, let p = parent[pid] { events[i].process?.ppid = p }
+            if let pid = events[i].target?.pid, events[i].target?.ppid == nil, let p = parent[pid] { events[i].target?.ppid = p }
+        }
         return Parsed(events: events, skipped: skipped)
     }
 

@@ -98,16 +98,6 @@ public protocol ChamberFetching: Sendable {
     func fetch(_ url: String) throws -> Data
 }
 
-public enum ChamberPhase2Error: Error, Equatable, CustomStringConvertible {
-    case notBuiltYet(String)
-
-    public var description: String {
-        switch self {
-        case .notBuiltYet(let what): "\(what) isn't built yet (detonation chamber phase 2, research/detonation-chamber/PHASE2.md)."
-        }
-    }
-}
-
 /// What a sleep stand-in recorded: the seconds asked for, which it didn't wait.
 public enum ChamberSleeps {
     public static let suspiciousTotal: Double = 60

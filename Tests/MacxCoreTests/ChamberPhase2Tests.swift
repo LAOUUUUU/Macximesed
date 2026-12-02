@@ -44,6 +44,16 @@ struct ChamberNetTests {
             #expect(ChamberJudge.isBait("/" + path, home: home), "\(path)")
         }
         for path in ChamberImage.decoys.keys { #expect(!ChamberJudge.isBait("/" + path, home: home), "\(path)") }
+        // What the keychain stand-in hands out carries it too, so a dumped keychain that's uploaded is recognised.
+        #expect(ChamberImage.standIns["security"]?.contains(ChamberImage.baitMarker) == true)
+    }
+
+    @Test func theSummaryNamesEachKindOfThingOnce() {
+        let a = ["one", "two"].map {
+            WatchAlert(rule: "keychain-read", severity: .high, title: "Reads the keychain", detail: $0, pid: nil, processPath: nil)
+        }
+        let r = ChamberJudge.conclude(alerts: a, skipped: 0, truncated: false)
+        #expect(r.summary.components(separatedBy: "Reads the keychain").count == 2)
     }
 
     @Test func uploadingBaitIsCritical() {
@@ -173,6 +183,22 @@ struct ChamberNextStageTests {
         // `sh -c "$(curl …)"` with nothing answered runs an empty command right after the download.
         let e = events([(366, 0.1, "/usr/bin/curl", ["curl", "-fsSL", "https://x/s2.sh"]), (367, 0.3, "/bin/sh", ["sh", "-c", ""])])
         #expect(rules(e).contains("downloads-next-stage"))
+    }
+
+    @Test func aForkedChildsWritesCountBeforeItStartsAProgram() {
+        // `cat > /Library/LaunchDaemons/…` in a script: the shell forks, the child opens the file for the
+        // redirection and only then starts cat. strace prints the child's lines before the parent's clone result.
+        let lines = [
+            #"365 1795494743.000000 execve("/bin/bash", ["/bin/bash", "./sample.sh"], 0x1 /* 1 var */) = 0"#,
+            #"365 1795494743.100000 clone(child_stack=NULL, flags=CLONE_CHILD_SETTID|SIGCHLD <unfinished ...>"#,
+            #"366 1795494743.100100 openat(AT_FDCWD, "/Library/LaunchDaemons/com.apple.softwareupdated.plist", O_WRONLY|O_CREAT|O_TRUNC|O_LARGEFILE, 0666) = 3"#,
+            #"365 1795494743.100200 <... clone resumed>) = 366"#,
+            #"366 1795494743.100300 execve("/bin/cat", ["cat"], 0x1 /* 1 var */) = 0"#,
+        ].joined(separator: "\n")
+        let parsed = StraceLog.parse(lines)
+        #expect(parsed.events.first { $0.kind == "create" }?.process?.ppid == 365)
+        let rules = judge.judge(events: parsed.events, samplePID: 365).alerts.map(\.rule)
+        #expect(rules.contains("fake-apple-launch-item"))
     }
 
     @Test func downloadsThatAreOnlyKeptAreNot() {
@@ -456,22 +482,151 @@ final class Box: @unchecked Sendable {
 
 @Suite("Detonation chamber phase 2: installer packages")
 struct ChamberPackageTests {
-    @Test func findsFlatAndComponentScripts() throws {
-        let tmp = try TempDir()
+    /// What `pkgutil --expand` leaves: a product archive with one component (scripts, a helper, a Bom).
+    func expanded(_ tmp: TempDir) throws -> URL {
         let fm = FileManager.default
+        let root = tmp.url.appendingPathComponent("expanded")
         for dir in ["Scripts", "Tool.pkg/Scripts", "Other.pkg"] {
-            try fm.createDirectory(at: tmp.url.appendingPathComponent(dir), withIntermediateDirectories: true)
+            try fm.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
         }
         for f in ["Scripts/postinstall", "Tool.pkg/Scripts/preinstall", "Tool.pkg/Scripts/postinstall", "Tool.pkg/Scripts/helper"] {
-            try Data("#!/bin/sh\n".utf8).write(to: tmp.url.appendingPathComponent(f))
+            try Data("#!/bin/sh\necho hi\n".utf8).write(to: root.appendingPathComponent(f))
+            if !f.hasSuffix("helper") {
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.appendingPathComponent(f).path)
+            }
         }
-        let s = ChamberPackage.scripts(inExpanded: tmp.url)
-        #expect(s.map { "\($0.component)/\($0.phase.rawValue)" } == ["/postinstall", "Tool.pkg/preinstall", "Tool.pkg/postinstall"])
-        #expect(PackageScript.arguments(packageName: "Setup.pkg") == ["/tmp/Setup.pkg", "/Applications", "/"])
+        try Data("AppleDouble".utf8).write(to: root.appendingPathComponent("Tool.pkg/Scripts/._preinstall"))
+        try Data(#"<pkg-info identifier="x" install-location="/Applications" auth="root"/>"#.utf8).write(
+            to: root.appendingPathComponent("Tool.pkg/PackageInfo"))
+        try Data("bom".utf8).write(to: root.appendingPathComponent("Tool.pkg/Bom"))
+        return root
     }
 
-    @Test func notBuiltYetSaysWhereThePlanIs() {
-        #expect(ChamberPhase2Error.notBuiltYet("--follow").description.contains("PHASE2.md"))
+    @Test func findsFlatAndComponentScripts() throws {
+        let tmp = try TempDir()
+        let s = ChamberPackage.scripts(inExpanded: try expanded(tmp))
+        #expect(s.map { "\($0.component)/\($0.phase.rawValue)" } == ["/postinstall", "Tool.pkg/preinstall", "Tool.pkg/postinstall"])
+        #expect(
+            PackageScript.arguments(packagePath: "/Users/chamber/Downloads/Setup.pkg", destination: "/Applications") == [
+                "/Users/chamber/Downloads/Setup.pkg", "/Applications", "/", "/",
+            ])
+    }
+
+    @Test func planRunsScriptsTheWayInstallerDoes() throws {
+        let tmp = try TempDir()
+        let root = try expanded(tmp)
+        let plan = ChamberPackage.plan(expanded: root, packageName: "Setup.pkg") { bom in
+            bom.deletingLastPathComponent().lastPathComponent == "Tool.pkg"
+                ? ["./Tool.app/Contents/MacOS/Tool", "./._Tool.app", "./Tool.app/../../etc/evil"] : []
+        }
+        // Every preinstall before every postinstall; each from its own scripts folder, with Installer's arguments and
+        // environment.
+        let r = plan.runner
+        let pre = try #require(r.range(of: "./preinstall"))
+        let post = try #require(r.range(of: "./postinstall", options: .backwards))
+        #expect(pre.lowerBound < post.lowerBound)
+        #expect(r.contains("INSTALLER_TEMP=\(ChamberPackage.sandbox)"))
+        #expect(r.contains("PACKAGE_PATH=\(ChamberImage.guestHome)/Downloads/Setup.pkg"))
+        #expect(r.contains("./preinstall \(ChamberImage.guestHome)/Downloads/Setup.pkg /Applications / /"))
+        #expect(r.contains("./postinstall \(ChamberImage.guestHome)/Downloads/Setup.pkg / / /"))  // the flat Scripts: no install-location
+        #expect(plan.scripts.count == 3)
+        // The scripts folders go in whole (helpers too), without macOS's AppleDouble files.
+        let paths = Set(plan.files.map(\.path))
+        #expect(paths.contains("\(ChamberPackage.sandbox.dropFirst())/Scripts/Tool.pkg/helper"))
+        #expect(!paths.contains { $0.hasSuffix("._preinstall") })
+        #expect(plan.files.first { $0.path.hasSuffix("Tool.pkg/preinstall") }?.mode == 0o755)
+        // The payload as empty files where it would be installed; nothing outside it, no AppleDouble files.
+        #expect(plan.payload == ["Applications/Tool.app/Contents/MacOS/Tool"])
+    }
+
+    @Test func scriptsThatAreProgramsCantRun() throws {
+        let tmp = try TempDir()
+        let root = try expanded(tmp)
+        try Data([0xCF, 0xFA, 0xED, 0xFE, 7, 0, 0, 1]).write(to: root.appendingPathComponent("Tool.pkg/Scripts/postinstall"))
+        let plan = ChamberPackage.plan(expanded: root, packageName: "Setup.pkg") { _ in [] }
+        #expect(plan.scripts.count == 2)
+        #expect(plan.skipped == ["Tool.pkg/postinstall: A Mac program (Mach-O)"])
+    }
+
+    @Test func oddNamesAndPlacesAreMadeSafe() throws {
+        let tmp = try TempDir()
+        let root = try expanded(tmp)
+        try Data(#"<pkg-info install-location="/tmp/x'; reboot; '"/>"#.utf8).write(to: root.appendingPathComponent("Tool.pkg/PackageInfo"))
+        let plan = ChamberPackage.plan(expanded: root, packageName: "it's mine.pkg") { _ in [] }
+        #expect(!plan.runner.contains("reboot"))
+        #expect(plan.runner.contains("Downloads/it_s_mine.pkg"))
+    }
+
+    @Test func theImageRunsThePlan() throws {
+        let tmp = try TempDir()
+        let rootfs = tmp.url.appendingPathComponent("rootfs")
+        _ = try tmp.file("rootfs/bin/busybox", "busybox")
+        let pkg = try tmp.file("Setup.pkg", "xar!fake")
+        let plan = ChamberPackage.plan(expanded: try expanded(tmp), packageName: "Setup.pkg") { _ in ["./Tool.app/Contents/MacOS/Tool"] }
+        let data = try ChamberImage.build(rootfs: rootfs, sample: ChamberSample(pinning: pkg), seconds: 30, package: plan)
+        let e = Dictionary(try CPIOReader.entries(data).map { ($0.name, $0) }, uniquingKeysWith: { _, b in b })
+        let initScript = String(decoding: try #require(e["init"]).data, as: UTF8.self)
+        #expect(initScript.contains("/bin/sh \(ChamberPackage.runnerPath)"))
+        // The agent mounts a fresh /tmp, so nothing the package needs may be under it.
+        #expect(initScript.contains("tmpfs tmp /tmp"))
+        #expect(!ChamberPackage.sandbox.hasPrefix("/tmp/"))
+        #expect(e[String(ChamberPackage.runnerPath.dropFirst())] != nil)
+        #expect(e["Applications/Tool.app/Contents/MacOS/Tool"]?.data.isEmpty == true)
+        #expect(e["Users/chamber/Downloads/Setup.pkg"] != nil)
+        #expect(((e["\(ChamberPackage.sandbox.dropFirst())/Scripts/Tool.pkg/preinstall"]?.mode ?? 0) & 0o111) != 0)
+        // The payload never replaces the chamber's own files.
+        let sneaky = ChamberPackage.plan(expanded: try expanded(tmp), packageName: "Setup.pkg") { _ in ["./usr/bin/strace", "./init"] }
+        let data2 = try ChamberImage.build(
+            rootfs: rootfs, sample: ChamberSample(pinning: pkg), seconds: 30,
+            package: ChamberPackagePlan(
+                packageName: sneaky.packageName, scripts: sneaky.scripts, skipped: [], files: sneaky.files,
+                payload: ["bin/busybox", "init", "var/macx/records/trace"], runner: sneaky.runner))
+        let e2 = Dictionary(try CPIOReader.entries(data2).map { ($0.name, $0) }, uniquingKeysWith: { _, b in b })
+        #expect(e2["bin/busybox"]?.data == Data("busybox".utf8))
+        #expect(e2["init"]?.data.isEmpty == false)
+        #expect(e2["var/macx/records/trace"] == nil)
+    }
+
+    @Test func aRealProductArchiveIsExpandedAndPlanned() throws {
+        let tmp = try TempDir()
+        let fm = FileManager.default
+        let scripts = tmp.url.appendingPathComponent("scripts")
+        let root = tmp.url.appendingPathComponent("root/Demo.app/Contents/MacOS")
+        try fm.createDirectory(at: scripts, withIntermediateDirectories: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\necho pre\n".utf8).write(to: scripts.appendingPathComponent("preinstall"))
+        try Data("#!/bin/bash\necho post\n".utf8).write(to: scripts.appendingPathComponent("postinstall"))
+        for f in ["preinstall", "postinstall"] {
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scripts.appendingPathComponent(f).path)
+        }
+        try Data("x".utf8).write(to: root.appendingPathComponent("Demo"))
+        let component = tmp.url.appendingPathComponent("Demo-component.pkg")
+        let product = tmp.url.appendingPathComponent("Demo.pkg")
+        let made = try? ProcessRunner().run(
+            "/usr/bin/pkgbuild",
+            [
+                "--quiet", "--root", tmp.url.appendingPathComponent("root").path, "--scripts", scripts.path, "--identifier",
+                "dev.example.demo",
+                "--version", "1", "--install-location", "/Applications", component.path,
+            ])
+        guard made != nil,
+            (try? ProcessRunner().run("/usr/bin/productbuild", ["--quiet", "--package", component.path, product.path])) != nil
+        else { return }  // no pkgbuild here: nothing to test
+        let out = tmp.url.appendingPathComponent("x")
+        try ChamberPackage.expand(product, into: out)
+        let plan = ChamberPackage.plan(expanded: out, packageName: "Demo.pkg")
+        #expect(plan.scripts.map(\.phase) == [.preinstall, .postinstall])
+        #expect(plan.payload.contains("Applications/Demo.app/Contents/MacOS/Demo"))
+        #expect(plan.runner.contains("/bin/bash ./postinstall"))
+    }
+
+    @Test func packagesAreRecognisedByTheirHeader() throws {
+        let tmp = try TempDir()
+        let pkg = try tmp.file("Setup.pkg", "xar!\u{0}\u{1c}rest")
+        #expect(ChamberPackage.isPackage(pkg))
+        #expect(ChamberSession.canRun(pkg))
+        let fake = try tmp.file("notes.pkg", "just text")
+        #expect(!ChamberPackage.isPackage(fake))
     }
 }
 

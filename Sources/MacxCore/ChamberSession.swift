@@ -57,10 +57,13 @@ public enum ChamberSession {
         public var rounds: Int = 1
         /// What `--follow` fetched: each server that answered saw a request from this Mac.
         public var fetched: [ChamberFetch] = []
+        /// For an installer package: the scripts that ran, those that couldn't, the payload stood in for.
+        public var package: ChamberPackageSummary?
     }
 
-    /// Whether the chamber can take this file at all: a script it has an interpreter for.
+    /// Whether the chamber can take this file at all: a script it has an interpreter for, or an installer package.
     public static func canRun(_ url: URL) -> Bool {
+        if ChamberPackage.isPackage(url) { return true }
         guard let head = try? FileHandle(forReadingFrom: url).read(upToCount: 512) else { return false }
         return (try? ChamberImage.kind(of: head, name: url.lastPathComponent)) != nil
     }
@@ -88,13 +91,14 @@ public enum ChamberSession {
         let sample: ChamberSample
         do { sample = try ChamberSample(pinning: url) } catch { throw Problem.unreadable }
         if let feed, let name = try? feed.lookup(sha256: sample.sha256) { throw Problem.knownMalware(name) }
+        let package = try ChamberPackage.isPackage(url) ? Self.packagePlan(sample) : nil
         let judge = ChamberJudge(guestHome: URL(fileURLWithPath: ChamberImage.guestHome))
         let onFetch: (Int) -> Void = { progress(.fetching(count: $0)) }
         let result = try ChamberRounds.run(follow: follow, onFetch: onFetch) { answers, round in
             progress(round == 1 ? .building : .rerunning(round: round))
             let image: Data
             do {
-                image = try ChamberImage.build(rootfs: store.rootfs, sample: sample, seconds: seconds, answers: answers)
+                image = try ChamberImage.build(rootfs: store.rootfs, sample: sample, seconds: seconds, answers: answers, package: package)
             } catch let p as ChamberImage.Problem {
                 throw Problem.cantRun(p.description)
             }
@@ -113,7 +117,32 @@ public enum ChamberSession {
             report.summary += " Python's and Perl's own waits aren't skipped yet, so a long one can outlast the run."
         }
         guard let last = result.rounds.last?.run else { throw Problem.didNotStart(seconds: 0) }
-        return Outcome(sample: sample, report: report, run: last, rounds: result.rounds.count, fetched: result.fetched)
+        return Outcome(
+            sample: sample, report: report, run: last, rounds: result.rounds.count, fetched: result.fetched, package: package?.summary)
+    }
+
+    /// Expands the pinned package on this Mac (read only) and plans its scripts' run.
+    static func packagePlan(_ sample: ChamberSample) throws -> ChamberPackagePlan {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("macx-chamber-pkg-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: dir) }
+        let expanded = dir.appendingPathComponent("expanded")
+        do {
+            try ChamberPackage.expand(sample.url, into: expanded)
+            try sample.verifyUnchanged()
+        } catch {
+            throw Problem.cantRun(
+                "macOS's pkgutil couldn't open this package, so its install scripts can't run. The file checks still apply.")
+        }
+        let plan = ChamberPackage.plan(expanded: expanded, packageName: sample.url.lastPathComponent)
+        guard !plan.scripts.isEmpty else {
+            let why = plan.skipped.isEmpty ? "has no install scripts" : "has only install scripts that are Mac programs"
+            throw Problem.cantRun(
+                "This package \(why), so there's nothing the chamber can run. Its app and programs can't run here; the file checks still apply."
+            )
+        }
+        return plan
     }
 
     /// One boot of the VM, until the agent powers off or the time limit passes.

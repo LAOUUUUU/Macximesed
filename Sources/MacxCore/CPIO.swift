@@ -42,6 +42,9 @@ public struct CPIOArchive: Sendable {
         }
     }
 
+    /// Whether the archive already has an entry at this path.
+    public func contains(_ path: String) -> Bool { index[path.split(separator: "/").joined(separator: "/")] != nil }
+
     public mutating func addDirectory(_ path: String, mode: UInt32 = 0o755) { try? add(path: path, kind: .directory, mode: mode) }
     public mutating func addFile(_ path: String, data: Data, mode: UInt32 = 0o644) { try? add(path: path, kind: .file(data), mode: mode) }
     public mutating func addSymlink(_ path: String, target: String) { try? add(path: path, kind: .symlink(target), mode: 0o777) }
