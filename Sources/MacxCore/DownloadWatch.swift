@@ -99,16 +99,63 @@ public enum DownloadWatch {
 
     public static func isAllowed(_ sha: String, home: URL) -> Bool { allowed(home: home).contains(sha.lowercased()) }
 
-    /// After `macx undo restore` of a quarantined download: the user decided that exact file is fine, so the watch
-    /// won't quarantine it again when it lands back in Downloads.
-    public static func allowRestored(_ batch: UndoBatch, home: URL) {
-        guard batch.reason.contains("download-dangerous") else { return }
-        var set = allowed(home: home)
-        for item in batch.items {
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: item.originalPath)) { set.insert(sha256(data)) }
+    /// One identity for a download: a single file's SHA-256; for a folder or app, a hash over the name and SHA-256 of
+    /// everything inside it that has one (sorted), so the same thing unpacked again matches and a changed copy (an
+    /// update, anything added inside) doesn't. Nil when nothing in it could be hashed.
+    public static func identity(of report: FileReport) -> String? {
+        if report.inner.isEmpty { return report.sha256?.lowercased() }
+        var lines: [String] = []
+        func walk(_ r: FileReport, _ prefix: String) {
+            let name = prefix + r.path.lastPathComponent
+            if let sha = r.sha256 { lines.append(name + ":" + sha.lowercased()) }
+            for i in r.inner { walk(i, name + "/") }
         }
+        if let sha = report.sha256 { lines.append(".:" + sha.lowercased()) }
+        for i in report.inner { walk(i, "") }
+        return lines.isEmpty ? nil : sha256(lines.sorted().joined(separator: "\n"))
+    }
+
+    public static func isAllowed(_ report: FileReport, home: URL) -> Bool {
+        identity(of: report).map { isAllowed($0, home: home) } ?? false
+    }
+
+    /// `macx allow PATH`: you trust this download, so the watch leaves it alone. False when nothing in it could be hashed.
+    @discardableResult
+    public static func allow(_ report: FileReport, home: URL) -> Bool {
+        guard let id = identity(of: report) else { return false }
+        remember([id], home: home)
+        return true
+    }
+
+    static func remember(_ ids: [String], home: URL) {
+        guard !ids.isEmpty else { return }
+        let set = allowed(home: home).union(ids.map { $0.lowercased() })
         try? FileManager.default.createDirectory(at: support(home), withIntermediateDirectories: true)
         try? JSONEncoder().encode(set.sorted()).write(to: allowFile(home), options: .atomic)
+    }
+
+    /// The check the watch runs, without the feeds (only the identity is needed here).
+    public static func standardCheck(_ url: URL) -> FileReport? {
+        try? FileChecker(signatures: GuardedSignatureChecker(), lookup: nil, indicators: nil).check(url)
+    }
+
+    /// After `macx undo restore` of a quarantined download: you decided it's fine, so the watch won't quarantine it
+    /// again when it lands back in Downloads. A file is remembered by its SHA-256; a folder or app (which can't be read
+    /// as one file) by its identity, from the same check the watch runs.
+    public static func allowRestored(_ batch: UndoBatch, home: URL, check: (URL) -> FileReport? = standardCheck) {
+        guard batch.reason.contains("download-dangerous") else { return }
+        var ids: [String] = []
+        for item in batch.items {
+            let url = URL(fileURLWithPath: item.originalPath)
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+            if isDir.boolValue {
+                if let r = check(url), let id = identity(of: r) { ids.append(id) }
+            } else if let data = try? Data(contentsOf: url) {
+                ids.append(sha256(data))
+            }
+        }
+        remember(ids, home: home)
     }
 
     /// Waits until a file stops growing (some apps write after the final rename), up to `timeout`.

@@ -438,7 +438,7 @@ final class DownloadChecker: @unchecked Sendable {
                 Log.warning("downloads", "couldn't check \(file.lastPathComponent): \(error)")
                 return
             }
-            if let sha = report.sha256, DownloadWatch.isAllowed(sha, home: home) {
+            if DownloadWatch.isAllowed(report, home: home) {
                 Log.info("downloads", "\(file.lastPathComponent) is on the allow list (restored before)")
                 return
             }

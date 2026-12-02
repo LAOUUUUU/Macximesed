@@ -117,6 +117,62 @@ struct DownloadVerdictTests {
     }
 }
 
+/// A folder or app you trust (Lao, 2026-12-02: an unsigned game kept being quarantined): it gets one identity from
+/// everything inside it, so the same game unpacked again is left alone and a changed copy is checked again.
+@Suite("Downloads watch: trusting a folder or app")
+struct DownloadTrustTests {
+    func item(_ name: String, _ sha: String?, kind: FileKind = .script, inner: [FileReport] = []) -> FileReport {
+        var r = FileReport(path: URL(fileURLWithPath: "/Users/v/Downloads/game/" + name), kind: kind)
+        r.sha256 = sha
+        r.inner = inner
+        return r
+    }
+
+    func folder(_ inner: [FileReport]) -> FileReport {
+        var r = FileReport(path: URL(fileURLWithPath: "/Users/v/Downloads/game"), kind: .script)
+        r.inner = inner
+        return r
+    }
+
+    @Test func aFolderHasOneIdentityFromWhatsInsideIt() {
+        let a = folder([item("readme.txt", "aa"), item("Game.app", "bb")])
+        let b = folder([item("Game.app", "bb"), item("readme.txt", "aa")])
+        #expect(DownloadWatch.identity(of: a) != nil)
+        #expect(DownloadWatch.identity(of: a) == DownloadWatch.identity(of: b))  // order doesn't matter
+        let changed = folder([item("readme.txt", "aa"), item("Game.app", "cc")])
+        #expect(DownloadWatch.identity(of: changed) != DownloadWatch.identity(of: a))
+        #expect(DownloadWatch.identity(of: folder([item("empty", nil)])) == nil)
+        // A single file is its own SHA-256, as the allow list always held.
+        #expect(DownloadWatch.identity(of: item("x.sh", "dd")) == "dd")
+    }
+
+    @Test func allowingAFolderLetsTheSameOneThroughButNotAChangedOne() throws {
+        let tmp = try TempDir()
+        let home = tmp.url.appendingPathComponent("home")
+        let game = folder([item("readme.txt", "aa"), item("Game.app", "bb")])
+        #expect(!DownloadWatch.isAllowed(game, home: home))
+        #expect(DownloadWatch.allow(game, home: home))
+        #expect(DownloadWatch.isAllowed(folder([item("Game.app", "bb"), item("readme.txt", "aa")]), home: home))
+        #expect(!DownloadWatch.isAllowed(folder([item("readme.txt", "aa"), item("Game.app", "zz")]), home: home))
+        #expect(!DownloadWatch.allow(folder([]), home: home))
+    }
+
+    /// The bug: restoring a quarantined folder said "won't quarantine that file again" but read the folder as one
+    /// file, failed, and allowed nothing.
+    @Test func restoringAQuarantinedFolderAllowsIt() throws {
+        let tmp = try TempDir()
+        let home = tmp.url.appendingPathComponent("home")
+        let dir = try tmp.file("home/Downloads/game/readme.txt", "x").deletingLastPathComponent()
+        let game = folder([item("readme.txt", "aa"), item("Game.app", "bb")])
+        let q = try DownloadWatch.quarantine(dir, report: game, home: home, owner: nil)
+        let store = UndoStore(root: home.appendingPathComponent("Library/Application Support/Macximesed/Undo"))
+        let batch = try #require(try store.batches().first { $0.id == q.batchID })
+        _ = try store.restore(id: q.batchID)
+        DownloadWatch.allowRestored(batch, home: home, check: { _ in game })
+        #expect(DownloadWatch.isAllowed(game, home: home))
+    }
+}
+
 @Suite("Downloads watch: daemon setting")
 struct DownloadDaemonTests {
     @Test func onByDefaultAndCanBeTurnedOff() throws {

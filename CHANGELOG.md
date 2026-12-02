@@ -4,6 +4,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+- **`macx allow PATH`: trust a download** (a file, folder or app), so the Downloads watch won't quarantine it. It's remembered by what's inside it (each file's SHA-256), so the same thing downloaded or unpacked again is left alone and a changed copy (an update, anything added inside) is checked again. Opening an app without an Apple developer ID is still macOS's call (Privacy & Security > Open Anyway).
+
+### Fixed
+- **Putting back a quarantined folder or app didn't stop the Downloads watch quarantining it again.** `macx undo restore` said "won't quarantine that file again", but the allow list read the download as one file, which fails for a folder or app, so nothing was remembered and every new copy was quarantined (an unsigned game folder three times in two minutes). Folders and apps are now remembered by what's inside them, and the watch checks them that way.
+
 ## [0.5.0] - 2026-12-02
 
 0.4.1 was bumped but never released; its changes are part of this release.
