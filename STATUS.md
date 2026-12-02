@@ -55,8 +55,8 @@ Known-bad sites, where a download came from, disguised files. Built on branch `c
 - [x] Bad-site list: signed `indicatorFeed` (curated reports, TweetFeed CC0, Feodo Tracker CC0; popular sites left out), built at releases by `make-indicators.py`, looked up in check, the Downloads watch, guard, guard inspect and the network follower.
 - [x] `scripts/eval/disguise.sh` (2026-12-02): 18 of 18 simulated disguises caught, 14 of 14 controls quiet.
 - [ ] Coordinator: the live watch's exec-rule lookup is two commits of their own (4276a60 and its review fix abc1160, both touch `Watch.swift`); take both or drop both.
-- [ ] Lao: pause the watch for the static eval (`sudo macx daemon pause --for 30m`; its commands hold curl-to-shell text), then `scripts/eval/static.sh`.
-- [ ] Lao: run `scripts/eval/real-files.sh` in Terminal.app (counts only) and keep each rule within the budget in the brief.
+- [x] Static eval on f810ff7 (2026-12-02, on a GitHub macOS 26.7.2 runner so the live watch didn't need pausing): 17 of 17 attacks flagged (12 dangerous), 0 of 11 installers dangerous, unchanged. The disguise eval passed there too.
+- [x] Real files on Lao's Mac (2026-12-02, Terminal.app, with the built bad-site list): 52 items, none stricter, nothing newly dangerous; only `from-page-script` (low) on 2 downloads ([counts](research/evaluation/real-files-results.md)).
 - [ ] Lao: ask abuse.ch/Spamhaus in writing about URLhaus/ThreatFox in the public list and the MalwareBazaar hashes already in the hash feed (their terms forbid derivative works without consent).
 - [ ] The first published list comes with the next release (the channel workflow builds it).
 
