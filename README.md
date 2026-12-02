@@ -23,7 +23,7 @@ It does not replace XProtect: keep that on. Without Apple's restricted Endpoint 
 
 ## Requirements
 - macOS 15 or later on Apple Silicon. Developed on macOS 27.
-- Xcode 16 or later (Swift 6).
+- Xcode 16 or later (Swift 6), or just the Command Line Tools: `scripts/install.sh` builds through `scripts/swift.sh`, which picks an installed SDK that can build the app (the macOS 27.2 SDK's SwiftUI needs a macro the Command Line Tools don't ship).
 
 ## Install
 **From a release:** download `Macximesed-X.Y.Z.pkg` from the [releases page](https://github.com/LAOUUUUU/Macximesed/releases) and open it. It puts the app in your `~/Applications` and `macx` in `~/.local/bin`, then opens the first-run setup (Full Disk Access and the background watch). There's also a `.dmg` to drag the app into Applications yourself. Macximesed isn't notarized by Apple, so macOS blocks the first open: click **Done**, then **Open Anyway** in System Settings > Privacy & Security (see *Install a release*).

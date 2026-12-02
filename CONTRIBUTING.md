@@ -8,7 +8,7 @@ Thanks for helping. Macximesed changes files on people's Macs and decides what l
 - **Security problems go through private reporting, not public issues.** See [SECURITY.md](SECURITY.md).
 
 ## Setup
-You need macOS 15 or later and Xcode 16 or later (Swift 6).
+You need macOS 15 or later and Xcode 16 or later (Swift 6). With only the Command Line Tools, run `swift` through `scripts/swift.sh` (for example `scripts/swift.sh build`, `scripts/swift.sh test`): it picks an SDK that can build the app and adds the Swift Testing plugin folder.
 
 ```bash
 git clone https://github.com/LAOUUUUU/Macximesed.git

@@ -26,6 +26,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - **Closing the app window frees it:** the pages, their memory and their timers are dropped when you close the window, and rebuilt when you open it again.
 
 ### Fixed
+- **Building on a Mac with only the Command Line Tools:** the macOS 27.2 SDK made SwiftUI's `@State` a macro whose plugin the Command Line Tools don't ship, so `scripts/install.sh` failed. It now builds through `scripts/swift.sh`, which checks a tiny `@State` view with the active SDK and, if that fails, uses the newest installed SDK where it compiles (26.5 today); `scripts/swift.sh test` also adds the Swift Testing plugin folder. With Xcode, nothing changes.
 - **Startup items:** the status bar counted every finding ("2 to look at") while the page counted medium and up ("One needs a look"). Both count medium and up now.
 - **Apps:** the *Unused for 90 days only* switch in the header had no label on screen.
 - **Performance:** the SOCD row's line stopped at the end of its text instead of running across the page.
