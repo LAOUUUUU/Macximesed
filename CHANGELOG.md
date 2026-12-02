@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-02
+
 ### Added
 - **`macx allow PATH`: trust a download** (a file, folder or app), so the Downloads watch won't quarantine it. It's remembered by what's inside it (each file's SHA-256), so the same thing downloaded or unpacked again is left alone and a changed copy (an update, anything added inside) is checked again. Opening an app without an Apple developer ID is still macOS's call (Privacy & Security > Open Anyway).
 

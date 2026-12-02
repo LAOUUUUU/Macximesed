@@ -41,6 +41,6 @@ body:
     id: versions
     attributes:
       label: macx and macOS versions
-      placeholder: "macx 0.5.0, macOS 27.2, Apple silicon"
+      placeholder: "macx 0.5.1, macOS 27.2, Apple silicon"
     validations:
       required: true

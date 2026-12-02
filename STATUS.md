@@ -4,6 +4,9 @@ The job list: what is being built now and what comes next. Finished work moves t
 
 Steps run from easiest to hardest, and each one needs only steps already built. The full plan is in [research/macximesed-v1/RESEARCH.md](research/macximesed-v1/RESEARCH.md).
 
+## 0.5.1 (2026-12-02)
+Trusting a download: `macx allow PATH` for a file, folder or app, and putting a quarantined folder or app back now really stops the Downloads watch quarantining it again (it was remembered as one file, which never works for a folder). Found by an unsigned game folder quarantined three times.
+
 ## 0.5.0 (2026-12-02)
 Released with detonation chamber phase 2 (Python, Perl and installer packages in the chamber, the fake-internet recorder and `--follow`; chamber ART 18 of 18, 0 false alarms), sharper checks (disguised files, where a download came from, the signed bad-site list and its live-watch rule), performance rounds 3 and 4 (Why it's slow, small boosts, Starts at login with login items, heat history, swap warning, developer storage, the weekly clean, Macximesed's own cost, energy per app on the command line) and the app polish. It also carries 0.4.1, which was never released: the app's idle CPU (about 43% to 0%), memory pressure on the Performance tab, and the icon for installs updated from 0.3.0.
 
