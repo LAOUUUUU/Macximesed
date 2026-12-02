@@ -141,15 +141,17 @@ struct Chamber: ParsableCommand {
             Swift.print(
                 "\nVerdict: \(r.verdict.label)  (\(String(format: "%.1f", run.seconds)) s\(rounds)\(run.stoppedByTimeLimit ? ", stopped at the time limit" : ""))"
             )
+            // Details, output, URLs and names come from the guest: never let them drive the terminal.
+            let p = ChamberText.printable
             for a in r.alerts {
-                Swift.print("  \(a.severity.label.padding(toLength: 8, withPad: " ", startingAt: 0)) \(a.title)  [\(a.rule)]")
-                if let d = a.detail, !d.isEmpty { Swift.print("           \(d.prefix(200))") }
+                Swift.print("  \(a.severity.label.padding(toLength: 8, withPad: " ", startingAt: 0)) \(p(a.title))  [\(a.rule)]")
+                if let d = a.detail, !d.isEmpty { Swift.print("           \(p(String(d.prefix(200))))") }
             }
             Swift.print("\n\(r.summary)")
-            if let p = o.package {
-                Swift.print("\nInstall scripts run the way Installer runs them (as root): \(p.scripts.joined(separator: ", ")).")
-                for s in p.skipped { Swift.print("  Couldn't run \(s).") }
-                let files = p.payloadFiles == 1 ? "1 file was" : "\(p.payloadFiles) files were"
+            if let pkg = o.package {
+                Swift.print("\nInstall scripts run the way Installer runs them (as root): \(p(pkg.scripts.joined(separator: ", "))).")
+                for s in pkg.skipped { Swift.print("  Couldn't run \(p(s)).") }
+                let files = pkg.payloadFiles == 1 ? "1 file was" : "\(pkg.payloadFiles) files were"
                 Swift.print(
                     "The payload's \(files) in place as empty files: the apps and programs in a package can't run in the light chamber.")
             }
@@ -157,20 +159,20 @@ struct Chamber: ParsableCommand {
                 Swift.print("\nFetched for --follow (each server that answered saw a request from your IP):")
                 for f in o.fetched {
                     if let e = f.error {
-                        Swift.print("  \(f.url)\n      \(e)")
+                        Swift.print("  \(p(f.url))\n      \(p(e))")
                         continue
                     }
                     let size = f.bytes < 1000 ? "\(f.bytes) bytes" : "\(f.bytes / 1000) KB"
                     var facts = [size, "SHA-256 \(f.sha256?.prefix(16) ?? "")…"]
                     if let name = f.knownMalware { facts.append("known malware: \(name)") }
                     if let v = f.checkVerdict { facts.append("file check: \(v.rawValue)") }
-                    Swift.print("  \(f.url)\(f.finalURL.map { " → \($0)" } ?? "")\n      \(facts.joined(separator: ", "))")
+                    Swift.print("  \(p(f.url))\(f.finalURL.map { " → \(p($0))" } ?? "")\n      \(p(facts.joined(separator: ", ")))")
                 }
             }
             let out = run.console.output.split(separator: "\n").prefix(8)
             if !out.isEmpty {
                 Swift.print("\nWhat it printed (first lines):")
-                out.forEach { Swift.print("  | \($0.prefix(160))") }
+                out.forEach { Swift.print("  | \(p(String($0.prefix(160))))") }
             }
         }
     }

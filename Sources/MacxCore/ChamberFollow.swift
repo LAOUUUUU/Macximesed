@@ -39,7 +39,7 @@ public struct ChamberFollow: Sendable {
     public var resolve: @Sendable (String) -> [String]
 
     public init(
-        fetcher: ScriptFetching = URLSessionFetcher(), feed: HashLookup? = HashFeed.loadCached(),
+        fetcher: ScriptFetching = ChamberFetcher(), feed: HashLookup? = HashFeed.loadCached(),
         check: @escaping @Sendable (URL) -> FileReport? = ChamberFollow.fileCheck,
         resolve: @escaping @Sendable (String) -> [String] = ChamberFollow.addresses
     ) {
@@ -49,8 +49,21 @@ public struct ChamberFollow: Sendable {
         self.resolve = resolve
     }
 
+    /// The file check, never mounting a disk image: what's fetched is the attacker's.
     public static let fileCheck: @Sendable (URL) -> FileReport? = { url in
-        try? FileChecker(signatures: GuardedSignatureChecker(), lookup: nil).check(url)
+        try? FileChecker(signatures: GuardedSignatureChecker(), mounter: NoMounting(), lookup: nil).check(url)
+    }
+
+    struct NoMounting: DiskImageMounting {
+        func mount(_ image: URL) -> URL? { nil }
+        func unmount(_ mountPoint: URL) {}
+    }
+
+    /// The name the fetched copy is checked under: the URL's own only for scripts and text, so the file check
+    /// reads it by its content and never attaches a disk image or expands a package because of its name.
+    static func checkName(for url: URL) -> String {
+        let safe: Set<String> = ["sh", "bash", "zsh", "command", "py", "pl", "rb", "js", "txt", "json", "plist", "xml"]
+        return safe.contains(url.pathExtension.lowercased()) ? ChamberImage.safeName(url.lastPathComponent) : "download"
     }
 
     /// Fetches each URL once and keeps what came back in `answers` (an empty answer for anything that failed or was
@@ -92,7 +105,7 @@ public struct ChamberFollow: Sendable {
         rec.bytes = data.count
         rec.sha256 = MacxCore.sha256(data)
         if let feed, let hash = rec.sha256, let name = try? feed.lookup(sha256: hash) { rec.knownMalware = name }
-        if let report = checked(data, name: url.lastPathComponent) {
+        if let report = checked(data, name: Self.checkName(for: url)) {
             rec.checkVerdict = report.verdict
             let top = report.findings.sorted { $0.severity > $1.severity }.prefix(3).map(\.title)
             rec.checkSummary = top.isEmpty ? nil : top.joined(separator: "; ")
@@ -108,7 +121,7 @@ public struct ChamberFollow: Sendable {
             return nil
         }
         defer { try? fm.removeItem(at: dir) }
-        let file = dir.appendingPathComponent(ChamberImage.safeName(name.isEmpty || name == "/" ? "download" : name))
+        let file = dir.appendingPathComponent(name)
         guard fm.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return nil }
         return check(file)
     }
@@ -183,6 +196,117 @@ public struct ChamberFollow: Sendable {
             p = a.pointee.ai_next
         }
         return out
+    }
+}
+
+/// Fetches for `--follow` the way `macx guard inspect` reads a link (curl's User-Agent, no cookies, nothing run),
+/// but checks every redirect before following it (never this Mac or a private network, at most 10 hops), stops a
+/// body at 5 MB while it arrives and gives up after 60 s in all.
+public struct ChamberFetcher: ScriptFetching {
+    public var maxBytes = ChamberAnswers.maxBytesPerURL
+    public var totalSeconds: TimeInterval = 60
+    public var userAgent: String
+    var gate: Gate
+
+    public init(
+        userAgent: String = URLSessionFetcher.curlUserAgent(), resolve: @escaping @Sendable (String) -> [String] = ChamberFollow.addresses
+    ) {
+        self.userAgent = userAgent
+        self.gate = Gate(resolve: resolve)
+    }
+
+    /// Why a URL may not be fetched, or nil when it may.
+    struct Gate: Sendable {
+        var resolve: @Sendable (String) -> [String]
+        func refusal(_ url: URL) -> String? {
+            guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host, !host.isEmpty else {
+                return "not a web address"
+            }
+            if ChamberFollow.isPrivate(host: host) || resolve(host).contains(where: { ChamberFollow.isPrivate(host: $0) }) {
+                return "it points at this Mac or a private network"
+            }
+            return nil
+        }
+    }
+
+    final class Delegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        let gate: Gate
+        let maxBytes: Int
+        let lock = NSLock()
+        let done = DispatchSemaphore(value: 0)
+        var body = Data()
+        var tooBig = false
+        var refused: String?
+        var hops = 0
+        var response: URLResponse?
+        var error: Error?
+
+        init(gate: Gate, maxBytes: Int) {
+            self.gate = gate
+            self.maxBytes = maxBytes
+        }
+
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            let why: String? = lock.withLock {
+                hops += 1
+                let reason =
+                    hops > 10
+                    ? "too many redirects" : request.url.map { gate.refusal($0).map { "redirected, \($0)" } } ?? "redirected nowhere"
+                if let reason { refused = reason }
+                return reason
+            }
+            completionHandler(why == nil ? request : nil)
+            if why != nil { task.cancel() }
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            let over: Bool = lock.withLock {
+                if !tooBig, body.count + data.count > maxBytes { tooBig = true }
+                if !tooBig { body.append(data) }
+                return tooBig
+            }
+            if over { dataTask.cancel() }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            lock.withLock {
+                self.response = task.response
+                self.error = error
+            }
+            done.signal()
+        }
+    }
+
+    public func fetch(_ url: URL) throws -> FetchResult {
+        if let why = gate.refusal(url) { throw FetchError.network("\(ChamberFollow.notFetched): \(why)") }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieAcceptPolicy = .never
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = totalSeconds
+        let delegate = Delegate(gate: gate, maxBytes: maxBytes)
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        var req = URLRequest(url: url)
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("*/*", forHTTPHeaderField: "Accept")
+        session.dataTask(with: req).resume()
+        if delegate.done.wait(timeout: .now() + totalSeconds + 5) == .timedOut {
+            throw FetchError.network("no answer in \(Int(totalSeconds)) s")
+        }
+        let (response, error, refused, tooBig, body) = delegate.lock.withLock {
+            (delegate.response, delegate.error, delegate.refused, delegate.tooBig, delegate.body)
+        }
+        if let refused { throw FetchError.network(refused) }
+        if tooBig { throw FetchError.tooBig(maxBytes) }
+        if let error { throw FetchError.network(error.localizedDescription) }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw FetchError.status(status) }
+        return FetchResult(finalURL: response?.url ?? url, status: status, data: body)
     }
 }
 

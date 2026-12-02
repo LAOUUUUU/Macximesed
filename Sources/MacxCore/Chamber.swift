@@ -36,6 +36,23 @@ public enum ChamberLog {
     }
 }
 
+/// Text from the guest, made safe to print in a terminal: control characters (ESC sequences, OSC 52 clipboard
+/// writes, bells, C1 controls) become "?". Tabs stay.
+public enum ChamberText {
+    public static func printable(_ s: String) -> String {
+        String(
+            String.UnicodeScalarView(
+                s.unicodeScalars.map { c in
+                    let v = c.value
+                    return (v < 0x20 && v != 0x09) || (0x7F...0x9F).contains(v) ? "?" : c
+                }))
+    }
+
+    public static func hasControls(_ s: String) -> Bool {
+        s.unicodeScalars.contains { ($0.value < 0x20 && $0.value != 0x09) || (0x7F...0x9F).contains($0.value) }
+    }
+}
+
 public enum ChamberVerdict: String, Sendable, Codable {
     case dangerous, caution, nothingSeen
 
@@ -108,7 +125,8 @@ public struct ChamberJudge: Sendable {
             guard let pid else { return false }
             var chain: [Int] = []
             var cur = pid
-            var hit = false
+            // Past 256 links it's a deep chain of forks; strace only traces the sample's own descendants anyway.
+            var hit = true
             for _ in 0..<256 {
                 if cur == samplePID {
                     hit = true
@@ -119,7 +137,10 @@ public struct ChamberJudge: Sendable {
                     break
                 }
                 chain.append(cur)
-                guard let up = parentOf[cur] else { break }
+                guard let up = parentOf[cur] else {
+                    hit = false
+                    break
+                }
                 cur = up
             }
             for c in chain { member[c] = hit }
@@ -144,8 +165,10 @@ public struct ChamberJudge: Sendable {
             let actor = e.kind == "exec" ? (e.target ?? e.process) : e.process
             guard inTree(actor?.pid) || inTree(e.process?.pid) else { continue }
 
-            // Installer's own sandbox: package scripts start their helpers from there.
-            for a in rules.evaluate(e) where !(a.rule == "exec-from-hidden-or-temp" && (a.detail ?? "").hasPrefix(ChamberPackage.sandbox)) {
+            // Installer's scripts folder: package scripts start their own helpers from there. Not the rest of the
+            // sandbox ($INSTALLER_TEMP), where a script could drop and run its payload.
+            let scripts = ChamberPackage.sandbox + "/Scripts/"
+            for a in rules.evaluate(e) where !(a.rule == "exec-from-hidden-or-temp" && (a.detail ?? "").hasPrefix(scripts)) {
                 keep(a)
                 if a.rule == CommandPattern.vmCheck.rawValue, vmCheckAt == nil { vmCheckAt = e.time ?? .distantPast }
             }

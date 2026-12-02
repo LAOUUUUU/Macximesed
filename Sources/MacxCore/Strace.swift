@@ -12,7 +12,7 @@ public enum StraceLog {
     /// the old `open` and `creat`, which arm64 lacks; `?` tells strace to skip a name the architecture doesn't have
     /// instead of refusing to start.
     public static let traceSyscalls =
-        "execve,openat,?open,?creat,?rename,renameat,renameat2,connect,clone,clone3,?fork,?vfork"
+        "execve,openat,?open,?creat,?rename,renameat,renameat2,connect,clone,clone3,?fork,?vfork,chdir,fchdir"
 
     public struct Parsed: Sendable {
         public var events: [ESEvent]
@@ -89,12 +89,21 @@ public enum StraceLog {
                 x.target = ESProcessInfo(path: path, pid: pid, ppid: parent[pid], isPlatform: false, teamID: nil, signingID: nil)
                 x.args = call.strings(1)
                 e = x
+            case "chdir", "fchdir":
+                guard call.result == 0 else { break }
+                if call.name == "chdir", let raw = call.string(0) {
+                    cwd[pid] = resolve(raw, handle: nil, pid: pid)
+                } else if let h = call.args.first, let dir = Self.handlePath(h) {
+                    cwd[pid] = dir
+                }
             case "openat", "open", "creat":
                 // openat(dirfd, path, flags), open(path, flags), creat(path, mode): creat always creates.
                 let at = call.name == "openat" ? 1 : 0
                 guard let raw = call.string(at) else { break }
-                let path = resolve(raw, handle: at == 1 ? call.args.first : nil, pid: pid)
+                let asked = resolve(raw, handle: at == 1 ? call.args.first : nil, pid: pid)
                 guard call.result >= 0 else { break }
+                // -y names the file the new handle really is: through links, so a link to bait reads as the bait.
+                let path = call.resultPath ?? asked
                 var o = ESEvent(kind: "open", process: process(pid))
                 o.filePath = path
                 o.time = time
@@ -186,16 +195,56 @@ public enum StraceLog {
         var result: Int64
         /// For a failed call: `ENOENT`, `ENOEXEC`, ...
         var errno: String?
+        /// What -y printed for a returned handle: `= 3</Users/chamber/Library/Keychains/login.keychain-db>`.
+        var resultPath: String?
 
         init?(_ s: String) {
-            guard let open = s.firstIndex(of: "("), let eq = s.range(of: ") = ", options: .backwards) else { return nil }
+            guard let open = s.firstIndex(of: "("), let close = Self.closingParen(s, from: open) else { return nil }
             name = String(s[..<open])
             guard !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else { return nil }
-            let tail = s[eq.upperBound...]
-            guard let r = Int64(tail.prefix { $0 == "-" || $0.isNumber }) else { return nil }
+            // strace pads short calls with spaces so results line up: `chdir("/tmp")   = 0`.
+            let after = s[s.index(after: close)...].drop { $0 == " " }
+            guard after.hasPrefix("= ") else { return nil }
+            let tail = after.dropFirst(2)
+            let number = tail.prefix { $0 == "-" || $0.isNumber }
+            guard let r = Int64(number) else { return nil }
             result = r
             errno = r < 0 ? tail.split(separator: " ").dropFirst().first.map(String.init) : nil
-            args = Self.split(String(s[s.index(after: open)..<eq.lowerBound]))
+            let rest = tail.dropFirst(number.count)
+            if r >= 0, rest.hasPrefix("<"), let end = rest.firstIndex(of: ">") {
+                resultPath = StraceLog.handlePath(String(rest[...end]))
+            }
+            args = Self.split(String(s[s.index(after: open)..<close]))
+        }
+
+        /// The parenthesis that ends the arguments: outside quoted strings and outside -y's `<…>` (where strace
+        /// escapes `<` and `>`, but not parentheses).
+        static func closingParen(_ s: String, from open: String.Index) -> String.Index? {
+            var depth = 0
+            var inQuote = false
+            var inHandle = false
+            var escaped = false
+            var i = open
+            while i < s.endIndex {
+                let ch = s[i]
+                if inQuote {
+                    if escaped { escaped = false } else if ch == "\\" { escaped = true } else if ch == "\"" { inQuote = false }
+                } else if inHandle {
+                    if ch == ">" { inHandle = false }
+                } else {
+                    switch ch {
+                    case "\"": inQuote = true
+                    case "<": inHandle = true
+                    case "(", "[", "{": depth += 1
+                    case ")", "]", "}":
+                        depth -= 1
+                        if depth == 0, ch == ")" { return i }
+                    default: break
+                    }
+                }
+                i = s.index(after: i)
+            }
+            return nil
         }
 
         func string(_ i: Int) -> String? { i < args.count ? StraceLog.cString(args[i]) : nil }
@@ -210,6 +259,7 @@ public enum StraceLog {
             var cur = ""
             var depth = 0
             var inQuote = false
+            var inHandle = false
             var escaped = false
             for ch in s {
                 if inQuote {
@@ -217,7 +267,15 @@ public enum StraceLog {
                     if escaped { escaped = false } else if ch == "\\" { escaped = true } else if ch == "\"" { inQuote = false }
                     continue
                 }
+                if inHandle {
+                    cur.append(ch)
+                    if ch == ">" { inHandle = false }
+                    continue
+                }
                 switch ch {
+                case "<":
+                    inHandle = true
+                    cur.append(ch)
                 case "\"":
                     inQuote = true
                     cur.append(ch)

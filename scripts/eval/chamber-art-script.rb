@@ -7,7 +7,7 @@
 require "yaml"
 
 atomics, tech, number = ARGV
-test = YAML.load_file(File.join(atomics, tech, "#{tech}.yaml"))["atomic_tests"][number.to_i - 1] or exit 1
+test = YAML.safe_load(File.read(File.join(atomics, tech, "#{tech}.yaml")))["atomic_tests"][number.to_i - 1] or exit 1
 inputs = (test["input_arguments"] || {}).transform_values { |v| v["default"].to_s }
 fill = lambda do |text|
   out = text.to_s.dup

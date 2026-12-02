@@ -31,19 +31,36 @@ public struct ChamberRequest: Sendable, Equatable {
     public static let maxLines = 500
 
     /// The stand-ins' log: one request per line, tab-separated: tool, method, url, output ("-" for the screen),
-    /// what the body carried (comma-separated), then the files it would send. Lines that don't fit are skipped, and
-    /// the URL must be http(s).
+    /// what the body carried (comma-separated), then the files it would send. Lines that don't fit are skipped, the
+    /// URL must be http(s), and nothing with control characters is believed (it would be printed in a terminal).
+    /// Repeats are one request, and a flood of plain requests can't push out the ones that send something.
     public static func parse(_ text: String) -> [ChamberRequest] {
-        text.split(whereSeparator: \.isNewline).prefix(maxLines).compactMap { line in
+        var seen: Set<Substring> = []
+        let parsed = text.split(whereSeparator: \.isNewline).prefix(20_000).compactMap { line -> ChamberRequest? in
+            guard seen.insert(line).inserted else { return nil }
             let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            guard f.count >= 4, ["curl", "wget", "nscurl"].contains(f[0]), f[2].count <= 2048,
+            guard f.count >= 4, ["curl", "wget", "nscurl"].contains(f[0]), f[2].count <= 2048, !ChamberText.hasControls(f[2]),
                 let u = URL(string: f[2]), ["http", "https"].contains(u.scheme?.lowercased() ?? "")
             else { return nil }
             let carries = f.count > 4 ? Set(f[4].split(separator: ",").map(String.init)).intersection(["canary", "bait"]) : []
+            let output = f[3].isEmpty || f[3] == "-" || ChamberText.hasControls(f[3]) ? nil : String(f[3].prefix(1024))
             return ChamberRequest(
-                tool: f[0], method: f[1].isEmpty ? "GET" : f[1].uppercased(), url: f[2],
-                uploads: f.dropFirst(5).filter { !$0.isEmpty }.map { String($0.prefix(1024)) },
-                output: f[3].isEmpty || f[3] == "-" ? nil : String(f[3].prefix(1024)), carries: carries)
+                tool: f[0], method: f[1].isEmpty ? "GET" : String(f[1].uppercased().prefix(16)), url: f[2],
+                uploads: f.dropFirst(5).filter { !$0.isEmpty && !ChamberText.hasControls($0) }.map { String($0.prefix(1024)) },
+                output: output, carries: carries)
+        }
+        guard parsed.count > maxLines else { return parsed }
+        // Over the cap: every request that sends something stays, plain ones fill what's left, in the log's order.
+        let sends = parsed.filter { !$0.uploads.isEmpty || !$0.carries.isEmpty }.count
+        var plainLeft = max(0, maxLines - sends)
+        var sendsLeft = maxLines
+        return parsed.filter { r in
+            if !r.uploads.isEmpty || !r.carries.isEmpty {
+                sendsLeft -= 1
+                return sendsLeft >= 0
+            }
+            plainLeft -= 1
+            return plainLeft >= 0
         }
     }
 }
@@ -257,7 +274,7 @@ struct NextStage {
         case .inline(let code):
             let c = code.trimmingCharacters(in: .whitespacesAndNewlines)
             return c.isEmpty || answers.contains(c) ? "\(tool) -c (the download's text)" : nil
-        case .file: return nil
+        case .file, .none: return nil
         }
     }
 
@@ -265,11 +282,16 @@ struct NextStage {
         case stdin
         case file(String)
         case inline(String)
+        /// No code at all: `--version`, `-v`, `--help`.
+        case none
     }
 
-    /// Where an interpreter takes its code from: standard input (`sh`, `sh -s`, `bash -`, `python3 -`), a script
-    /// file, or the command line (`-c`, `-e`; python's `-m` module counts as inline too).
+    /// Where an interpreter takes its code from: standard input (`sh`, `sh -s`, `bash -`, `python3 -`, a shell with
+    /// only flags such as `-x`), a script file, the command line (`-c`, `-e`; python's `-m` module counts as inline
+    /// too), or nowhere (a version or help question).
     static func code(_ args: [String]) -> Code {
+        let tool = ((args.first ?? "") as NSString).lastPathComponent
+        let shell = ["sh", "bash", "zsh", "dash", "ash", "ksh"].contains(tool)
         var rest = args.dropFirst()[...]
         while let a = rest.first {
             rest = rest.dropFirst()
@@ -278,7 +300,11 @@ struct NextStage {
             case "--": return rest.first.map { .file($0) } ?? .stdin
             case "-c", "-e", "-E", "-m": return .inline(rest.first ?? "")
             case "-o", "-O", "+o", "+O", "-W", "-X": rest = rest.dropFirst()  // options with a value
-            default: if !a.hasPrefix("-") && !a.hasPrefix("+") { return .file(a) }
+            case "--version", "--help", "-V", "-h", "-help": return .none
+            case "-v" where !shell: return .none  // perl -v, node -v; a shell's -v is verbose
+            default:
+                if a.hasPrefix("--") && !shell { return .none }
+                if !a.hasPrefix("-") && !a.hasPrefix("+") { return .file(a) }
             }
         }
         return .stdin

@@ -16,7 +16,9 @@ public struct ChamberConsole: Sendable, Equatable {
     public static func parse(_ text: String) -> ChamberConsole {
         let lines = text.split(whereSeparator: \.isNewline).map(String.init)
         func section(_ start: String, _ end: String, trimming: CharacterSet = .whitespacesAndNewlines) -> (String, Bool) {
-            guard let s = lines.firstIndex(of: start) else { return ("", false) }
+            // The last copy: the agent prints its sections after everything else is killed, so an earlier copy is the
+            // sample's forgery.
+            guard let s = lines.lastIndex(of: start) else { return ("", false) }
             let rest = lines[(s + 1)...]
             let e = rest.firstIndex(of: end)
             let body = rest[..<(e ?? rest.endIndex)].joined(separator: "\n").trimmingCharacters(in: trimming)

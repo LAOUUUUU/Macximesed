@@ -145,19 +145,25 @@ public enum ChamberImage {
     static func initScript(command: String, seconds: Int) -> String {
         """
         #!/bin/sh
-        # macx light chamber agent: run the sample once under strace, print the trace, power off.
-        mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev; mount -t tmpfs tmp /tmp
+        # macx light chamber agent: run the sample once under strace, print the trace, power off. Its own tools by full
+        # path, so nothing a package puts in /usr/local/bin stands in for them.
+        /bin/mount -t proc proc /proc; /bin/mount -t sysfs sys /sys; /bin/mount -t devtmpfs dev /dev; /bin/mount -t tmpfs tmp /tmp
         export HOME=\(guestHome) USER=chamber LOGNAME=chamber SHELL=/bin/zsh LANG=en_US.UTF-8
-        export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+        export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin
         echo "==MACX-READY=="
         cd \(guestHome)/Downloads
-        strace -f -y -ttt -qq -s 4096 -e trace=\(StraceLog.traceSyscalls) -o \(recordsDir)/trace \\
-            timeout -s KILL \(seconds) \(command) > \(recordsDir)/out 2>&1 < /dev/null
-        echo "==MACX-TRACE=="; cat \(recordsDir)/trace; echo "==MACX-END=="
-        echo "==MACX-REQUESTS=="; head -c 262144 \(recordsDir)/requests 2>/dev/null; echo; echo "==MACX-REQUESTS-END=="
-        echo "==MACX-SLEEPS=="; head -n 10000 \(recordsDir)/sleeps 2>/dev/null; echo; echo "==MACX-SLEEPS-END=="
-        echo "==MACX-OUTPUT=="; head -c 65536 \(recordsDir)/out; echo; echo "==MACX-OUTPUT-END=="
-        poweroff -f
+        /usr/bin/strace -f -y -ttt -qq -s 4096 -e trace=\(StraceLog.traceSyscalls) -o \(recordsDir)/trace \\
+            /usr/bin/timeout -s KILL \(seconds) \(command) > \(recordsDir)/out 2>&1 < /dev/null
+        # Nothing the sample left behind may print after this: the host reads the last copy of each section.
+        /bin/kill -9 -1 2>/dev/null
+        echo "==MACX-TRACE=="; /bin/cat \(recordsDir)/trace; echo "==MACX-END=="
+        # Requests that send files or marked data first, so a flood of other requests can't push them out.
+        echo "==MACX-REQUESTS=="
+        { /usr/bin/awk -F '\\t' 'NF > 5 || $5 != ""' \(recordsDir)/requests; /usr/bin/awk -F '\\t' 'NF <= 5 && $5 == ""' \(recordsDir)/requests; } 2>/dev/null | /usr/bin/head -c 262144
+        echo; echo "==MACX-REQUESTS-END=="
+        echo "==MACX-SLEEPS=="; /usr/bin/head -n 10000 \(recordsDir)/sleeps 2>/dev/null; echo; echo "==MACX-SLEEPS-END=="
+        echo "==MACX-OUTPUT=="; /usr/bin/head -c 65536 \(recordsDir)/out; echo; echo "==MACX-OUTPUT-END=="
+        /sbin/poweroff -f
 
         """
     }
@@ -207,7 +213,10 @@ public enum ChamberImage {
         method='' urls='' outs='' ups='' carries='' dir='' remote=0 head=0 get=0 data=0 put=0 wout='' mkd=0 spider=0
 
         carry() { case ",$carries," in *",$1,"*) ;; *) carries=${carries:+$carries,}$1 ;; esac; }
-        text() { case "$1" in *\#(canaryPassword)*) carry canary ;; esac; }
+        text() {
+            case "$1" in *\#(canaryPassword)*) carry canary ;; esac
+            case "$1" in *\#(baitMarker)*) carry bait ;; esac
+        }
         up() {
             f=$1 label=$1
             if [ "$f" = - ]; then
@@ -261,8 +270,9 @@ public enum ChamberImage {
                     curl:--noproxy | curl:--unix-socket | curl:--expect100-timeout | curl:--keepalive-time | \
                     curl:--speed-limit | curl:--speed-time | curl:--proto | curl:--proto-redir | curl:--proto-default | \
                     curl:--etag-save | curl:--etag-compare | curl:--parallel-max | curl:--create-file-mode | \
-                    curl:--request-target | curl:--pinnedpubkey | curl:--pubkey | curl:--ftp-port | curl:--quote) return 0 ;;
-                wget:-[oaOPUtTwieBlARDIXQ] | wget:--output-document | wget:--output-file | wget:--append-output | \
+                    curl:--request-target | curl:--pinnedpubkey | curl:--pubkey | curl:--ftp-port | curl:--quote | \
+                    curl:--url-query | curl:--doh-url | curl:--hsts | curl:--netrc-file | curl:--libcurl | curl:--alt-svc) return 0 ;;
+                wget:-[oaOPUtTwieBlARDIXQY] | wget:--output-document | wget:--output-file | wget:--append-output | \
                     wget:--directory-prefix | wget:--user-agent | wget:--tries | wget:--timeout | wget:--wait | \
                     wget:--input-file | wget:--execute | wget:--base | wget:--level | wget:--accept | wget:--reject | \
                     wget:--domains | wget:--header | wget:--post-data | wget:--post-file | wget:--body-data | \
@@ -374,7 +384,8 @@ public enum ChamberImage {
             if [ -z "$out" ]; then
                 if [ $remote = 1 ] || [ "$tool" = wget ]; then
                     n=${u%%[?#]*}
-                    n=${n##*/}
+                    n=${n#*://}
+                    case "$n" in */*) n=${n##*/} ;; *) n='' ;; esac
                     [ -z "$n" ] && n=index.html
                     out=$n
                 else

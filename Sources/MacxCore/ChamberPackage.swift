@@ -88,7 +88,8 @@ public enum ChamberPackage {
 
     /// Every preinstall before every postinstall, as Installer orders the phases.
     public static func plan(
-        expanded root: URL, packageName: String, listBom: (URL) -> [String] = ChamberPackage.bomFiles
+        expanded root: URL, packageName: String, maxScriptBytes: Int = ChamberPackage.maxScriptBytes,
+        listBom: (URL) -> [String] = ChamberPackage.bomFiles
     ) -> ChamberPackagePlan {
         let name = ChamberImage.safeName(packageName)
         let pkgPath = "\(ChamberImage.guestHome)/Downloads/\(name)"
@@ -103,7 +104,7 @@ public enum ChamberPackage {
             destination[c] = dest
             let dir = "\(sandbox.dropFirst())/Scripts/\(ChamberImage.safeName(c.isEmpty ? name : c))"
             guestDir[c] = dir
-            for (rel, data, mode) in folderFiles(base.appendingPathComponent("Scripts")) where bytes + data.count <= maxScriptBytes {
+            for (rel, data, mode) in folderFiles(base.appendingPathComponent("Scripts"), budget: maxScriptBytes - bytes) {
                 bytes += data.count
                 files.append(.init(path: "\(dir)/\(rel)", data: data, mode: mode))
             }
@@ -172,16 +173,19 @@ public enum ChamberPackage {
 
     /// The regular files in a folder, with paths relative to it and their modes; links aren't followed and macOS's
     /// AppleDouble files (`._name`) are left out.
-    static func folderFiles(_ dir: URL) -> [(String, Data, UInt32)] {
+    /// Files whose size (from `lstat`, before anything is read) would go over `budget` are left out.
+    static func folderFiles(_ dir: URL, budget: Int) -> [(String, Data, UInt32)] {
         guard let walker = FileManager.default.enumerator(atPath: dir.path) else { return [] }
         var out: [(String, Data, UInt32)] = []
-        for rel in ((walker.allObjects as? [String]) ?? []).sorted() {
+        var left = budget
+        for rel in ((walker.allObjects as? [String]) ?? []).prefix(10_000).sorted() {
             guard !rel.split(separator: "/").contains(where: { $0.hasPrefix("._") }) else { continue }
             let full = dir.appendingPathComponent(rel).path
             var st = stat()
-            guard lstat(full, &st) == 0, st.st_mode & S_IFMT == S_IFREG, let d = FileManager.default.contents(atPath: full) else {
-                continue
-            }
+            guard lstat(full, &st) == 0, st.st_mode & S_IFMT == S_IFREG, Int(st.st_size) <= left,
+                let d = FileManager.default.contents(atPath: full), d.count <= left
+            else { continue }
+            left -= d.count
             out.append((rel, d, UInt32(st.st_mode) & 0o777))
         }
         return out
@@ -189,7 +193,8 @@ public enum ChamberPackage {
 
     /// The payload's files from a component's Bom (`lsbom -s -f`): read only, nothing is unpacked.
     public static let bomFiles: @Sendable (URL) -> [String] = { bom in
-        guard FileManager.default.fileExists(atPath: bom.path),
+        // A Bom over 64 MB lists far more than the 5000 files placed; lsbom's output would all sit in memory.
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: bom.path))?[.size] as? Int, size <= 64_000_000,
             let out = try? ProcessRunner(timeout: 60).run("/usr/bin/lsbom", ["-s", "-f", bom.path])
         else { return [] }
         return out.split(whereSeparator: \.isNewline).prefix(maxPayloadFiles * 2).map(String.init)
