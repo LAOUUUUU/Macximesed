@@ -230,8 +230,10 @@ public struct WatchRules: Sendable {
                 if !result.decoded.isEmpty { detail += "\n  decodes to: " + result.decoded.joined(separator: "\n  decodes to: ") }
                 add(p.rawValue, p.severity, p.title, detail)
             }
-            // Only programs that fetch or open links count: a link in `git commit -m` or `macx check` is just text.
-            if Self.interpreters.contains(tool) || Self.linkOpeners.contains(tool), let hit = indicators.current?.hits(inText: code).first {
+            // Only a link a program fetches or opens counts: `curl`/`wget`/`nscurl`/`open` run directly, or run by a shell.
+            // A link that's only text (`git commit -m`, `grep`, `macx check`) is not a visit, even inside `zsh -c`.
+            let fetched = Self.linkOpeners.contains(tool) ? code : Self.interpreters.contains(tool) ? Self.fetchedLinks(code) : ""
+            if !fetched.isEmpty, let hit = indicators.current?.hits(inText: fetched).first {
                 add(
                     "known-bad-site", hit.severity, "A program started to fetch or open a known bad site",
                     hit.summary + "\n  " + command.prefix(300))
@@ -320,6 +322,27 @@ public struct WatchRules: Sendable {
     /// Programs whose own arguments are the attack (no shell involved): which patterns to look for in them.
     /// Programs that download or open whatever link they're given.
     static let linkOpeners: Set<String> = ["curl", "wget", "nscurl", "open"]
+
+    static let substitution = try? NSRegularExpression(pattern: #"\$\(\s*(?:\S*/)?(?:curl|wget|nscurl|open)\b[^)]*\)"#)
+
+    /// The parts of shell code that hand a link to a downloader or `open` (pipeline stages, `$(curl …)`), with simple
+    /// disguises undone. Everything else in the code is text.
+    static func fetchedLinks(_ code: String) -> String {
+        let normal = ShellNormalizer.normalize(code)
+        var parts = DownloadRuns.find(in: code).map(\.url)
+        for command in ShellWords.commands(normal) {
+            for stage in ShellWords.pipeline(command) {
+                let words = ShellWords.split(stage).drop { $0 == "sudo" || $0.hasPrefix("-") && $0.count < 4 }
+                if let first = words.first, linkOpeners.contains((first as NSString).lastPathComponent) { parts.append(stage) }
+            }
+        }
+        if let re = substitution {
+            for m in re.matches(in: normal, range: NSRange(normal.startIndex..., in: normal)) {
+                if let r = Range(m.range, in: normal) { parts.append(String(normal[r])) }
+            }
+        }
+        return parts.joined(separator: "\n")
+    }
 
     static let toolPatterns: [String: Set<CommandPattern>] = {
         var t: [String: Set<CommandPattern>] = [
