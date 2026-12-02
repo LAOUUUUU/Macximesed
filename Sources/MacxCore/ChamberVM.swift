@@ -9,19 +9,26 @@ public struct ChamberConsole: Sendable, Equatable {
     public var output: String
     /// The agent got to the end (the trace wasn't cut off by the time limit).
     public var complete: Bool
+    /// What the network stand-ins wrote down (`ChamberRequest.parse`) and the waits the sleep stand-in skipped.
+    public var requests: String = ""
+    public var sleeps: String = ""
 
     public static func parse(_ text: String) -> ChamberConsole {
         let lines = text.split(whereSeparator: \.isNewline).map(String.init)
-        func section(_ start: String, _ end: String) -> (String, Bool) {
+        func section(_ start: String, _ end: String, trimming: CharacterSet = .whitespacesAndNewlines) -> (String, Bool) {
             guard let s = lines.firstIndex(of: start) else { return ("", false) }
             let rest = lines[(s + 1)...]
             let e = rest.firstIndex(of: end)
-            let body = rest[..<(e ?? rest.endIndex)].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = rest[..<(e ?? rest.endIndex)].joined(separator: "\n").trimmingCharacters(in: trimming)
             return (body, e != nil)
         }
         let (trace, traceDone) = section("==MACX-TRACE==", "==MACX-END==")
         let (output, _) = section("==MACX-OUTPUT==", "==MACX-OUTPUT-END==")
-        return ChamberConsole(ready: lines.contains("==MACX-READY=="), trace: trace, output: output, complete: traceDone)
+        // Tab-separated records: a record's empty last fields are tabs, which must survive.
+        let (requests, _) = section("==MACX-REQUESTS==", "==MACX-REQUESTS-END==", trimming: .newlines)
+        let (sleeps, _) = section("==MACX-SLEEPS==", "==MACX-SLEEPS-END==", trimming: .newlines)
+        return ChamberConsole(
+            ready: lines.contains("==MACX-READY=="), trace: trace, output: output, complete: traceDone, requests: requests, sleeps: sleeps)
     }
 }
 

@@ -144,6 +144,32 @@ struct ChamberSetupTests {
         #expect(plan.freeBytes == 5)
     }
 
+    @Test func anInstallFromAnOlderFileListNeedsSetupAgain() throws {
+        let f = try fixture()
+        let setup = ChamberSetup(manifest: f.manifest, store: f.store, downloader: f.downloader, freeBytes: { 10_000_000_000 })
+        try setup.run()
+        #expect(f.store.isInstalled(for: f.manifest))
+        // Same Alpine release, one more package (python3 and perl came this way): the chamber is out of date.
+        var newer = f.manifest
+        newer.files.append(
+            ChamberManifest.File(
+                role: "package", name: "perl", version: "1", url: "https://x/perl.apk", sha256: String(repeating: "a", count: 64), bytes: 1)
+        )
+        #expect(!f.store.isInstalled(for: newer))
+        #expect(f.store.isOutdated(for: newer))
+        #expect(!f.store.isOutdated(for: f.manifest))
+        // A stamp from before the file list was recorded counts as out of date too.
+        try Data(#"{"alpine":"3.24.4","arch":"aarch64"}"#.utf8).write(to: f.store.root.appendingPathComponent("installed.json"))
+        #expect(!f.store.isInstalled(for: f.manifest))
+        #expect(f.store.isOutdated(for: f.manifest))
+    }
+
+    @Test(arguments: ["aarch64", "x86_64"])
+    func bundledManifestHasPythonAndPerl(_ arch: String) throws {
+        let names = Set(try ChamberManifest.bundled(arch: arch).files.map(\.name))
+        #expect(names.isSuperset(of: ["python3", "perl", "bash", "zsh", "strace", "linux-virt"]))
+    }
+
     @Test func bundledManifestIsPinnedAndHasAKernel() throws {
         let m = try ChamberManifest.bundled(arch: "aarch64")
         #expect(m.files.contains { $0.role == "kernel" && $0.name == "linux-virt" })

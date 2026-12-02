@@ -19,10 +19,10 @@ enum ChamberManifestData {
             {
               "role": "kernel",
               "name": "linux-virt",
-              "version": "6.18.65-r0",
-              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/linux-virt-6.18.65-r0.apk",
-              "sha256": "21bc1217671a2b450f3f8703fe76c8ffacc2cc7f93423cbe232f20cf1a0cbe6a",
-              "bytes": 41812652
+              "version": "6.18.66-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/linux-virt-6.18.66-r0.apk",
+              "sha256": "f611b27c9cc359419409febd3b7776bab726def96c5a881a41be214b546cc46e",
+              "bytes": 41825165
             },
             {
               "role": "package",
@@ -47,6 +47,22 @@ enum ChamberManifestData {
               "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/strace-6.19-r1.apk",
               "sha256": "41948304c8c0c0002db2be2fedfbf25676ffc3d0c2cbf851bf4de56f192ab08d",
               "bytes": 464196
+            },
+            {
+              "role": "package",
+              "name": "python3",
+              "version": "3.14.10-r2",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/python3-3.14.10-r2.apk",
+              "sha256": "5b3b31cb75a51d0b4956d128f3d737be654740590c0262c4fbd6aae2dfb2afb4",
+              "bytes": 8398950
+            },
+            {
+              "role": "package",
+              "name": "perl",
+              "version": "5.42.3-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/perl-5.42.3-r0.apk",
+              "sha256": "2e0de796c7ec30c2711816c03bc0af6dc4eee141039387c6530ab21375460f7d",
+              "bytes": 10097103
             },
             {
               "role": "package",
@@ -82,6 +98,62 @@ enum ChamberManifestData {
             },
             {
               "role": "package",
+              "name": "libexpat",
+              "version": "2.11.0-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libexpat-2.11.0-r0.apk",
+              "sha256": "cf19455af9c5c9dcd3915294d299f743553855519431bba38577b8c4a23c4373",
+              "bytes": 65810
+            },
+            {
+              "role": "package",
+              "name": "libbz2",
+              "version": "1.0.8-r6",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libbz2-1.0.8-r6.apk",
+              "sha256": "28cb76bb6d11d2a55c3061b5fcb2ab84996412a248b2c9fe52bb710d0a2a84e7",
+              "bytes": 34259
+            },
+            {
+              "role": "package",
+              "name": "libffi",
+              "version": "3.8.2-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libffi-3.8.2-r0.apk",
+              "sha256": "231d78957b26072bee17deab6cfc26c6ad3336ab52435f479ad63a2af1e6d1d4",
+              "bytes": 19086
+            },
+            {
+              "role": "package",
+              "name": "xz-libs",
+              "version": "5.8.4-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/xz-libs-5.8.4-r0.apk",
+              "sha256": "9be375832e747afe14f98e400e8b55d8f6fde25e41663090c81600628daab093",
+              "bytes": 119423
+            },
+            {
+              "role": "package",
+              "name": "mpdecimal",
+              "version": "4.0.1-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/mpdecimal-4.0.1-r0.apk",
+              "sha256": "358959600f99f58deee30ca9089c7f6f0f1bd73cc0021e321a7dbf6f735935c6",
+              "bytes": 81031
+            },
+            {
+              "role": "package",
+              "name": "libpanelw",
+              "version": "6.6_p20260516-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libpanelw-6.6_p20260516-r0.apk",
+              "sha256": "a6912c654c821db4f8a801321709205bd482b0e515b862f2d02045e21b73d97d",
+              "bytes": 5903
+            },
+            {
+              "role": "package",
+              "name": "sqlite-libs",
+              "version": "3.53.4-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/sqlite-libs-3.53.4-r0.apk",
+              "sha256": "b39d8d73c1208838a436f2d481ba605b52a095f8d6ff781556eafc81cd1a13e9",
+              "bytes": 852532
+            },
+            {
+              "role": "package",
               "name": "ncurses-terminfo-base",
               "version": "6.6_p20260516-r0",
               "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/ncurses-terminfo-base-6.6_p20260516-r0.apk",
@@ -98,14 +170,6 @@ enum ChamberManifestData {
             },
             {
               "role": "package",
-              "name": "libbz2",
-              "version": "1.0.8-r6",
-              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libbz2-1.0.8-r6.apk",
-              "sha256": "28cb76bb6d11d2a55c3061b5fcb2ab84996412a248b2c9fe52bb710d0a2a84e7",
-              "bytes": 34259
-            },
-            {
-              "role": "package",
               "name": "musl-fts",
               "version": "1.2.7-r7",
               "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/musl-fts-1.2.7-r7.apk",
@@ -114,19 +178,27 @@ enum ChamberManifestData {
             },
             {
               "role": "package",
-              "name": "xz-libs",
-              "version": "5.8.4-r0",
-              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/xz-libs-5.8.4-r0.apk",
-              "sha256": "9be375832e747afe14f98e400e8b55d8f6fde25e41663090c81600628daab093",
-              "bytes": 119423
+              "name": "zstd-libs",
+              "version": "1.6.0-r1",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/zstd-libs-1.6.0-r1.apk",
+              "sha256": "923a9b5fffbc8272ce65b67fa7f768a9e3ea55c395b36030dc11635f29645eae",
+              "bytes": 337611
             },
             {
               "role": "package",
-              "name": "zstd-libs",
-              "version": "1.5.7-r2",
-              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/zstd-libs-1.5.7-r2.apk",
-              "sha256": "2bb5136c89f5b0bbe1554c8915a3b520d5aa63ae2a51d4d821eb81698db5a818",
-              "bytes": 365383
+              "name": "libgcc",
+              "version": "15.2.0-r5",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libgcc-15.2.0-r5.apk",
+              "sha256": "369aaa6e9d099a737bad6dd3e6c2fe7bb1547ca26d22b94ee0411228f709b403",
+              "bytes": 66323
+            },
+            {
+              "role": "package",
+              "name": "libstdc++",
+              "version": "15.2.0-r5",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libstdc++-15.2.0-r5.apk",
+              "sha256": "2302e766d4e4926038ec166ecb85837ee884576115236ddb565e3a5fca4a11d7",
+              "bytes": 908984
             }
           ]
         }
@@ -148,10 +220,10 @@ enum ChamberManifestData {
             {
               "role": "kernel",
               "name": "linux-virt",
-              "version": "6.18.65-r0",
-              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/linux-virt-6.18.65-r0.apk",
-              "sha256": "364e4276a4e758bfdf0056ec9601bcbec15e511234593cdc6e6ae4cb8ae9ee75",
-              "bytes": 44615895
+              "version": "6.18.66-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/linux-virt-6.18.66-r0.apk",
+              "sha256": "db0e5f5b808c54e45412ed54b198a3116af107f33f0790a710837e75336bfe41",
+              "bytes": 44648965
             },
             {
               "role": "package",
@@ -176,6 +248,22 @@ enum ChamberManifestData {
               "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/strace-6.19-r1.apk",
               "sha256": "d3baf0e901f9ef6d535dc3dbd8c464b8e70d047fc4e9ef04708f5c00733b5fbd",
               "bytes": 492444
+            },
+            {
+              "role": "package",
+              "name": "python3",
+              "version": "3.14.10-r2",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/python3-3.14.10-r2.apk",
+              "sha256": "ef4c4688fa4360e7b544aa723374fb202af25ff662b0b6adef2cd34f03254c7b",
+              "bytes": 8482165
+            },
+            {
+              "role": "package",
+              "name": "perl",
+              "version": "5.42.3-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/perl-5.42.3-r0.apk",
+              "sha256": "6bb4d744425b1689d54feece20bdd51f71508c4d23d1af5f66298f03f8310df7",
+              "bytes": 10175617
             },
             {
               "role": "package",
@@ -211,6 +299,62 @@ enum ChamberManifestData {
             },
             {
               "role": "package",
+              "name": "libexpat",
+              "version": "2.11.0-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libexpat-2.11.0-r0.apk",
+              "sha256": "3779d8b0dfac33f82fd4ca0749318066e6beabe77cd788aa2d9f502e74a87b07",
+              "bytes": 65235
+            },
+            {
+              "role": "package",
+              "name": "libbz2",
+              "version": "1.0.8-r6",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libbz2-1.0.8-r6.apk",
+              "sha256": "2737e2b23ed08d4911ee62cd0163b5f4bf0379cacf4dc35b23a00209584c98fd",
+              "bytes": 35467
+            },
+            {
+              "role": "package",
+              "name": "libffi",
+              "version": "3.8.2-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libffi-3.8.2-r0.apk",
+              "sha256": "626b8ca00072038446b7d3a369fa466e185f1d0de10125c00873768a65eeb368",
+              "bytes": 21171
+            },
+            {
+              "role": "package",
+              "name": "xz-libs",
+              "version": "5.8.4-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/xz-libs-5.8.4-r0.apk",
+              "sha256": "ab362dd515ead04c31a6c302163248da7aa4813e283c971e6dd3f789b453a1d9",
+              "bytes": 118503
+            },
+            {
+              "role": "package",
+              "name": "mpdecimal",
+              "version": "4.0.1-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/mpdecimal-4.0.1-r0.apk",
+              "sha256": "1278f374bbc8b4aad674244458cca5fc63e0780a921138eef400d5db64381a31",
+              "bytes": 78803
+            },
+            {
+              "role": "package",
+              "name": "libpanelw",
+              "version": "6.6_p20260516-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libpanelw-6.6_p20260516-r0.apk",
+              "sha256": "057be8b1b788580f4cb72c382a6dcc03467d15bd69700f32192bd709e7a57a12",
+              "bytes": 5563
+            },
+            {
+              "role": "package",
+              "name": "sqlite-libs",
+              "version": "3.53.4-r0",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/sqlite-libs-3.53.4-r0.apk",
+              "sha256": "a8a216e53d22faa3f04d2e3650c1991af66f8d0b42fadff5afcdb9afb60b19e5",
+              "bytes": 877769
+            },
+            {
+              "role": "package",
               "name": "ncurses-terminfo-base",
               "version": "6.6_p20260516-r0",
               "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ncurses-terminfo-base-6.6_p20260516-r0.apk",
@@ -227,14 +371,6 @@ enum ChamberManifestData {
             },
             {
               "role": "package",
-              "name": "libbz2",
-              "version": "1.0.8-r6",
-              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libbz2-1.0.8-r6.apk",
-              "sha256": "2737e2b23ed08d4911ee62cd0163b5f4bf0379cacf4dc35b23a00209584c98fd",
-              "bytes": 35467
-            },
-            {
-              "role": "package",
               "name": "musl-fts",
               "version": "1.2.7-r7",
               "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/musl-fts-1.2.7-r7.apk",
@@ -243,19 +379,27 @@ enum ChamberManifestData {
             },
             {
               "role": "package",
-              "name": "xz-libs",
-              "version": "5.8.4-r0",
-              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/xz-libs-5.8.4-r0.apk",
-              "sha256": "ab362dd515ead04c31a6c302163248da7aa4813e283c971e6dd3f789b453a1d9",
-              "bytes": 118503
+              "name": "zstd-libs",
+              "version": "1.6.0-r1",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/zstd-libs-1.6.0-r1.apk",
+              "sha256": "69243fd7b0633f20fee47ccf566ecfe2802a7a9d18700f10abc54aa8060774ab",
+              "bytes": 347838
             },
             {
               "role": "package",
-              "name": "zstd-libs",
-              "version": "1.5.7-r2",
-              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/zstd-libs-1.5.7-r2.apk",
-              "sha256": "23c6065b0049b2406441564bcf0032515a43f78e80d76fcb85535a3803ef5d4e",
-              "bytes": 376646
+              "name": "libgcc",
+              "version": "15.2.0-r5",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libgcc-15.2.0-r5.apk",
+              "sha256": "393dcd32629f06d7d85409c272d142d0c082772d10b87ef55ee82f47de3be637",
+              "bytes": 80348
+            },
+            {
+              "role": "package",
+              "name": "libstdc++",
+              "version": "15.2.0-r5",
+              "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libstdc++-15.2.0-r5.apk",
+              "sha256": "14c987b556f5385a5db18376e788c75f37d85321b8dc1920d926ea7daac1d6f6",
+              "bytes": 961295
             }
           ]
         }

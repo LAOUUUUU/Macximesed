@@ -15,6 +15,18 @@ struct ChamberVMTests {
         #expect(c.complete)
     }
 
+    @Test func consoleCarriesTheStandInsRecords() {
+        let console =
+            "==MACX-READY==\r\n==MACX-TRACE==\r\n==MACX-END==\r\n==MACX-REQUESTS==\r\ncurl\tGET\thttps://x/a\t\t\r\n==MACX-REQUESTS-END==\r\n==MACX-SLEEPS==\r\n600\r\n2m\r\n==MACX-SLEEPS-END==\r\n==MACX-OUTPUT==\r\nhi\r\n==MACX-OUTPUT-END==\r\n"
+        let c = ChamberConsole.parse(console)
+        #expect(c.requests == "curl\tGET\thttps://x/a\t\t")
+        #expect(c.sleeps == "600\n2m")
+        #expect(c.output == "hi")
+        #expect(c.complete)
+        // An older agent without the sections still parses.
+        #expect(ChamberConsole.parse("==MACX-READY==\n==MACX-TRACE==\n==MACX-END==\n").requests.isEmpty)
+    }
+
     @Test func aRunThatNeverFinishedIsIncomplete() {
         let c = ChamberConsole.parse("==MACX-READY==\n==MACX-TRACE==\n500 1.0 openat(AT_FDCWD, \"/a\", O_RDONLY) = 3\n")
         #expect(c.ready)

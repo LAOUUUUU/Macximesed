@@ -25,6 +25,10 @@ struct Chamber: ParsableCommand {
                 print("Light chamber: ready (Alpine \(manifest.alpine), \(manifest.arch)), \(allocatedSize(of: store.root) / 1_000_000) MB")
                 print("  \(store.root.path)")
                 print("Run a script in it: macx chamber run FILE")
+            } else if store.isOutdated(for: manifest) {
+                let mb = manifest.files.reduce(0) { $0 + $1.bytes } / 1_000_000
+                print("Light chamber: out of date (this macx pins newer files, with Python and Perl).")
+                print("`macx chamber setup` downloads about \(mb) MB from Alpine Linux again.")
             } else {
                 let mb = manifest.files.reduce(0) { $0 + $1.bytes } / 1_000_000
                 print("Light chamber: not set up. `macx chamber setup` downloads about \(mb) MB from Alpine Linux.")

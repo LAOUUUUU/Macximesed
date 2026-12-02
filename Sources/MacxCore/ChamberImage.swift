@@ -7,6 +7,11 @@ public enum ChamberImage {
     public static let guestHome = "/Users/chamber"
     /// What the stand-in password boxes "type", so a stealer carries on and shows what it does with it.
     public static let canaryPassword = "macx-canary-password"
+    /// Where the stand-ins write down what a script asked for (requests, sleeps) and where strace writes, outside
+    /// /tmp so a script that cleans up its temp files doesn't wipe the record.
+    public static let recordsDir = "/var/macx/records"
+    /// Answers the host fetched for `--follow`: numbered files and an index of the URLs they answer.
+    public static let answersDir = "/var/macx/answers"
 
     public enum Problem: Error, Equatable, CustomStringConvertible {
         case cantRunHere(String)
@@ -20,22 +25,39 @@ public enum ChamberImage {
 
     public enum Kind: Equatable, Sendable { case script(interpreter: String) }
 
-    /// Shell scripts run; Mac programs, compiled AppleScript and languages the chamber doesn't have don't.
-    public static func kind(of data: Data) throws -> Kind {
+    /// Shell, Python and Perl scripts run; Mac programs, compiled AppleScript and languages the chamber doesn't have
+    /// don't. Without a #! line, a `.py` or `.pl` name picks the interpreter, and anything else runs in zsh (macOS's
+    /// shell).
+    public static func kind(of data: Data, name: String? = nil) throws -> Kind {
         let b = [UInt8](data.prefix(8))
         let machO: [[UInt8]] = [[0xCF, 0xFA, 0xED, 0xFE], [0xCE, 0xFA, 0xED, 0xFE], [0xCA, 0xFE, 0xBA, 0xBE], [0xFE, 0xED, 0xFA, 0xCF]]
         if b.count >= 4, machO.contains(Array(b.prefix(4))) { throw Problem.cantRunHere("A Mac program (Mach-O)") }
         if data.starts(with: Data("FasdUAS".utf8)) { throw Problem.cantRunHere("Compiled AppleScript") }
         let firstLine = String(decoding: data.prefix(256), as: UTF8.self).split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
-        guard firstLine.hasPrefix("#!") else { return .script(interpreter: "/bin/zsh") }
-        let words = firstLine.dropFirst(2).split(separator: " ").map(String.init)
+        guard firstLine.hasPrefix("#!") else {
+            switch ((name ?? "") as NSString).pathExtension.lowercased() {
+            case "py": return .script(interpreter: "/usr/bin/python3")
+            case "pl", "pm": return .script(interpreter: "/usr/bin/perl")
+            default: return .script(interpreter: "/bin/zsh")
+            }
+        }
+        let words = firstLine.dropFirst(2).split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\r" }).map(String.init)
         var program = (words.first ?? "") as NSString
-        if program.lastPathComponent == "env", words.count > 1 { program = words[1] as NSString }
-        switch program.lastPathComponent {
+        if program.lastPathComponent == "env" {
+            // `env -S python3 -u` and `env python3`: the first word that isn't an option.
+            program = (words.dropFirst().first { !$0.hasPrefix("-") } ?? "") as NSString
+        }
+        let tool = program.lastPathComponent
+        switch tool {
         case "sh": return .script(interpreter: "/bin/sh")
         case "bash": return .script(interpreter: "/bin/bash")
         case "zsh": return .script(interpreter: "/bin/zsh")
-        default: throw Problem.cantRunHere("A \(program.lastPathComponent) script")
+        case "perl": return .script(interpreter: "/usr/bin/perl")
+        default:
+            // python, python3, python3.12: macOS has had only Python 3 since 12.3.
+            if tool == "python" || tool.hasPrefix("python3") { return .script(interpreter: "/usr/bin/python3") }
+            if tool.hasPrefix("perl5") { return .script(interpreter: "/usr/bin/perl") }
+            throw Problem.cantRunHere("A \(tool) script")
         }
     }
 
@@ -48,11 +70,14 @@ public enum ChamberImage {
     public static func build(rootfs: URL, sample: ChamberSample, seconds: Int) throws -> Data {
         try sample.verifyUnchanged()
         let data = try Data(contentsOf: sample.url)
-        guard case .script(let interpreter) = try kind(of: data) else { throw Problem.cantRunHere("This file") }
+        guard case .script(let interpreter) = try kind(of: data, name: sample.url.lastPathComponent) else {
+            throw Problem.cantRunHere("This file")
+        }
         var archive = CPIOArchive()
         try addTree(rootfs, to: &archive)
         for dir in [
             "proc", "sys", "dev", "tmp", "Applications", "Library/LaunchDaemons", "Library/LaunchAgents", "\(home)/Library/LaunchAgents",
+            "var/macx", String(recordsDir.dropFirst()), String(answersDir.dropFirst()),
         ] {
             archive.addDirectory(dir)
         }
@@ -91,7 +116,7 @@ public enum ChamberImage {
     static func standInPaths(_ name: String) -> [String] {
         switch name {
         case "system_profiler", "sysctl", "ioreg", "spctl", "diskutil", "scutil", "networksetup": ["usr/sbin", "sbin", "usr/bin"]
-        case "launchctl", "uname": ["bin", "usr/bin"]
+        case "launchctl", "uname", "sleep": ["bin", "usr/bin"]
         default: ["usr/bin"]
         }
     }
@@ -105,10 +130,12 @@ public enum ChamberImage {
         export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
         echo "==MACX-READY=="
         cd \(guestHome)/Downloads
-        strace -f -ttt -qq -s 4096 -e trace=\(StraceLog.traceSyscalls) -o /tmp/trace \\
-            timeout -s KILL \(seconds) \(interpreter) ./\(sample) > /tmp/out 2>&1 < /dev/null
-        echo "==MACX-TRACE=="; cat /tmp/trace; echo "==MACX-END=="
-        echo "==MACX-OUTPUT=="; head -c 65536 /tmp/out; echo; echo "==MACX-OUTPUT-END=="
+        strace -f -ttt -qq -s 4096 -e trace=\(StraceLog.traceSyscalls) -o \(recordsDir)/trace \\
+            timeout -s KILL \(seconds) \(interpreter) ./\(sample) > \(recordsDir)/out 2>&1 < /dev/null
+        echo "==MACX-TRACE=="; cat \(recordsDir)/trace; echo "==MACX-END=="
+        echo "==MACX-REQUESTS=="; head -c 262144 \(recordsDir)/requests 2>/dev/null; echo; echo "==MACX-REQUESTS-END=="
+        echo "==MACX-SLEEPS=="; head -n 10000 \(recordsDir)/sleeps 2>/dev/null; echo; echo "==MACX-SLEEPS-END=="
+        echo "==MACX-OUTPUT=="; head -c 65536 \(recordsDir)/out; echo; echo "==MACX-OUTPUT-END=="
         poweroff -f
 
         """
@@ -208,6 +235,12 @@ public enum ChamberImage {
             "wget": sh(
                 """
                 while [ $# -gt 0 ]; do case "$1" in -O) shift; [ "$1" != "-" ] && : > "$1" 2>/dev/null ;; esac; shift; done
+                exit 0
+                """),
+            "sleep": sh(
+                """
+                # Write down how long it wanted to wait, and don't: sandboxes get outwaited this way.
+                printf '%s\\n' "$*" >> \(recordsDir)/sleeps 2>/dev/null
                 exit 0
                 """),
             "launchctl": quiet, "xattr": quiet, "codesign": quiet, "spctl": quiet, "open": quiet, "killall": quiet,

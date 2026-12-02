@@ -48,10 +48,37 @@ struct ChamberNetTests {
         #expect(judge.networkAndSleepRules(requests: r, sleeps: []).isEmpty)
     }
 
-    @Test func longWaitsAreFlagged() {
+    @Test func sleepsAreReadTheWaySleepReadsThem() {
         #expect(ChamberSleeps.parse("600\n1.5\nnope\n-3\n") == [600, 1.5])
+        // One line per call; suffixes and several numbers add up, as in busybox's and macOS's sleep.
+        #expect(ChamberSleeps.parse("1m\n0.5h\n1d\n2 3s\n") == [60, 1800, 86400, 5])
+        #expect(ChamberSleeps.parse("infinity\n") == [.infinity])
+        #expect(ChamberSleeps.parse(String(repeating: "1\n", count: 20_000)).count == 10_000)
+    }
+
+    @Test func longWaitsAreFlagged() {
         #expect(judge.networkAndSleepRules(requests: [], sleeps: [30, 40]).map(\.rule) == ["waits-before-acting"])
         #expect(judge.networkAndSleepRules(requests: [], sleeps: [1, 2, 5]).isEmpty)
+        #expect(judge.networkAndSleepRules(requests: [], sleeps: [600]).first?.title.contains("10 min") == true)
+        #expect(judge.networkAndSleepRules(requests: [], sleeps: [.infinity]).first?.title.contains("forever") == true)
+    }
+
+    @Test func theVerdictCountsWaitsAndRequests() {
+        let r = judge.judge(events: [], samplePID: 500, requests: [], sleeps: [900])
+        #expect(r.verdict == .caution)
+        #expect(r.alerts.map(\.rule) == ["waits-before-acting"])
+        let up = ChamberRequest(
+            tool: "curl", method: "POST", url: "https://203.0.113.9/up", uploads: ["\(home)/Library/Keychains/login.keychain-db"])
+        #expect(judge.judge(events: [], samplePID: 500, requests: [up], sleeps: []).verdict == .dangerous)
+    }
+
+    @Test func sleepStandInWritesDownTheWaitAndReturnsAtOnce() throws {
+        let tmp = try TempDir()
+        let started = Date()
+        #expect(try StandIn.run("sleep", ["600"], records: tmp.url).status == 0)
+        #expect(try StandIn.run("sleep", ["1", "2m"], records: tmp.url).status == 0)
+        #expect(Date().timeIntervalSince(started) < 10)
+        #expect(try tmp.read("records/sleeps") == "600\n1 2m\n")
     }
 
     @Test func followKeepsToItsLimits() {
@@ -129,5 +156,41 @@ struct ChamberStageTests {
         let stages: [ChamberSession.Stage] = [.preparing, .building, .booting, .running(limit: 60), .judging]
         #expect(Set(stages.map(\.label)).count == stages.count)
         #expect(ChamberSession.Stage.running(limit: 60).label.contains("60 s"))
+    }
+}
+
+/// Runs a chamber stand-in on this Mac with dash (close to the guest's busybox sh), with its records and answers
+/// folders moved into a temp folder. Only harmless arguments are used: the live watch reads every command line.
+enum StandIn {
+    struct Result {
+        var out: String
+        var status: Int32
+    }
+
+    static func run(_ name: String, _ args: [String], records root: URL, cwd: URL? = nil, stdin: String? = nil) throws -> Result {
+        let fm = FileManager.default
+        guard let text = ChamberImage.standIns[name] else { throw CocoaError(.fileNoSuchFile) }
+        let script = text.replacingOccurrences(of: ChamberImage.recordsDir, with: root.appendingPathComponent("records").path)
+            .replacingOccurrences(of: ChamberImage.answersDir, with: root.appendingPathComponent("answers").path)
+        let bin = root.appendingPathComponent("bin")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("records"), withIntermediateDirectories: true)
+        let path = bin.appendingPathComponent(name)
+        try Data(script.utf8).write(to: path)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: fm.fileExists(atPath: "/bin/dash") ? "/bin/dash" : "/bin/sh")
+        p.arguments = [path.path] + args
+        p.currentDirectoryURL = cwd ?? root
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        let input = Pipe()
+        p.standardInput = input
+        try p.run()
+        if let stdin { input.fileHandleForWriting.write(Data(stdin.utf8)) }
+        try input.fileHandleForWriting.close()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return Result(out: String(decoding: data, as: UTF8.self), status: p.terminationStatus)
     }
 }

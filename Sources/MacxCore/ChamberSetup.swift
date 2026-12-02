@@ -27,6 +27,11 @@ public struct ChamberManifest: Codable, Sendable, Equatable {
 
     public enum Problem: Error, Equatable { case unsupportedArch(String) }
 
+    /// One value for the exact list of pinned files, so an install from an older list counts as out of date.
+    public var fingerprint: String {
+        sha256(Data(files.map { "\($0.name) \($0.version) \($0.sha256)" }.sorted().joined(separator: "\n").utf8))
+    }
+
     public static func bundled(arch: String = hostArch) throws -> ChamberManifest {
         guard let json = ChamberManifestData.json[arch] else { throw Problem.unsupportedArch(arch) }
         return try JSONDecoder().decode(ChamberManifest.self, from: Data(json.utf8))
@@ -50,13 +55,25 @@ public struct ChamberStore: Sendable {
     struct Stamp: Codable {
         var alpine: String
         var arch: String
+        /// `ChamberManifest.fingerprint` of what was installed (missing in stamps from before Python and Perl).
+        var files: String?
+    }
+
+    func readStamp() -> Stamp? {
+        guard let data = try? Data(contentsOf: stamp) else { return nil }
+        return try? JSONDecoder().decode(Stamp.self, from: data)
     }
 
     public func isInstalled(for manifest: ChamberManifest) -> Bool {
-        guard let data = try? Data(contentsOf: stamp), let s = try? JSONDecoder().decode(Stamp.self, from: data) else { return false }
+        guard let s = readStamp() else { return false }
         let fm = FileManager.default
-        return s.alpine == manifest.alpine && s.arch == manifest.arch && fm.fileExists(atPath: kernel.path)
-            && fm.fileExists(atPath: rootfs.path)
+        return s.alpine == manifest.alpine && s.arch == manifest.arch && s.files == manifest.fingerprint
+            && fm.fileExists(atPath: kernel.path) && fm.fileExists(atPath: rootfs.path)
+    }
+
+    /// Set up once, but from another file list or release: `macx chamber setup` brings it up to date.
+    public func isOutdated(for manifest: ChamberManifest) -> Bool {
+        readStamp() != nil && !isInstalled(for: manifest)
     }
 }
 
@@ -202,7 +219,8 @@ public struct ChamberSetup: Sendable {
         try? fm.removeItem(at: store.rootfs)
         try fm.moveItem(at: rootfs, to: store.rootfs)
         try kernel.write(to: store.kernel, options: .atomic)
-        try JSONEncoder().encode(ChamberStore.Stamp(alpine: manifest.alpine, arch: manifest.arch)).write(to: store.stamp, options: .atomic)
+        try JSONEncoder().encode(ChamberStore.Stamp(alpine: manifest.alpine, arch: manifest.arch, files: manifest.fingerprint)).write(
+            to: store.stamp, options: .atomic)
         progress("Chamber ready: Alpine \(manifest.alpine) (\(manifest.arch))")
     }
 

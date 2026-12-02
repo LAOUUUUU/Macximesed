@@ -92,10 +92,39 @@ public enum ChamberPhase2Error: Error, Equatable, CustomStringConvertible {
 /// What a sleep stand-in recorded: the seconds asked for, which it didn't wait.
 public enum ChamberSleeps {
     public static let suspiciousTotal: Double = 60
+    public static let maxCalls = 10_000
 
+    /// One line per call, its arguments as `sleep` got them. Like busybox's and macOS's sleep, several numbers add up
+    /// and `s`, `m`, `h` and `d` are units. A call with nothing readable is skipped.
     public static func parse(_ text: String) -> [Double] {
-        text.split(separator: "\n").prefix(10_000).compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }.filter {
-            $0.isFinite && $0 >= 0
+        text.split(whereSeparator: \.isNewline).prefix(maxCalls).compactMap { line in
+            let parts = line.split(whereSeparator: \.isWhitespace).compactMap { seconds(String($0)) }
+            return parts.isEmpty ? nil : parts.reduce(0, +)
+        }
+    }
+
+    static func seconds(_ word: String) -> Double? {
+        let w = word.lowercased()
+        if w == "inf" || w == "infinity" { return .infinity }
+        let units: [Character: Double] = ["s": 1, "m": 60, "h": 3600, "d": 86400]
+        var number = Substring(w)
+        var unit: Double = 1
+        if let last = w.last, let u = units[last] {
+            number = w.dropLast()
+            unit = u
+        }
+        guard number.count <= 20, let n = Double(number), n.isFinite, n >= 0 else { return nil }
+        return n * unit
+    }
+
+    /// "45 s", "10 min", "3 h", "2 days", "forever".
+    public static func describe(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds < 1e12 else { return "forever" }
+        switch seconds {
+        case ..<120: return "\(Int(seconds)) s"
+        case ..<7200: return "\(Int(seconds / 60)) min"
+        case ..<172_800: return "\(Int(seconds / 3600)) h"
+        default: return "\(Int(seconds / 86400)) days"
         }
     }
 }
@@ -127,11 +156,13 @@ extension ChamberJudge {
         }
         let waited = sleeps.reduce(0, +)
         if waited >= ChamberSleeps.suspiciousTotal {
+            let wait = ChamberSleeps.describe(waited)
             out.append(
                 WatchAlert(
                     rule: "waits-before-acting", severity: .medium,
-                    title: "Tried to wait \(Int(waited)) s first (outwaiting a sandbox); the chamber didn't wait",
-                    detail: nil, pid: nil, processPath: nil))
+                    title:
+                        "Tried to wait \(wait == "forever" ? wait : wait + " in all") before acting (outwaiting a sandbox); the chamber skipped the wait",
+                    detail: "\(sleeps.count) wait\(sleeps.count == 1 ? "" : "s")", pid: nil, processPath: nil))
         }
         return out
     }

@@ -71,16 +71,64 @@ struct ChamberImageTests {
         ("#!/usr/bin/env zsh\necho\n", "/bin/zsh"),
         ("#!/bin/sh\necho\n", "/bin/sh"),
         ("echo no shebang\n", "/bin/zsh"),  // macOS's default shell
+        ("#!/usr/bin/python3\nprint(1)\n", "/usr/bin/python3"),
+        ("#!/usr/bin/env python3\nprint(1)\n", "/usr/bin/python3"),
+        ("#!/usr/local/bin/python3.12 -u\nprint(1)\n", "/usr/bin/python3"),
+        ("#!/usr/bin/python\nprint(1)\n", "/usr/bin/python3"),
+        ("#!/usr/bin/perl -w\nprint 1;\n", "/usr/bin/perl"),
+        ("#!/usr/bin/env perl\nprint 1;\n", "/usr/bin/perl"),
     ])
     func picksTheInterpreter(_ script: String, _ expected: String) throws {
         #expect(try ChamberImage.kind(of: Data(script.utf8)) == .script(interpreter: expected))
+    }
+
+    @Test func scriptsWithoutAShebangGoByTheirName() throws {
+        #expect(try ChamberImage.kind(of: Data("print(1)\n".utf8), name: "steal.py") == .script(interpreter: "/usr/bin/python3"))
+        #expect(try ChamberImage.kind(of: Data("print 1;\n".utf8), name: "x.PL") == .script(interpreter: "/usr/bin/perl"))
+        #expect(try ChamberImage.kind(of: Data("echo\n".utf8), name: "install.command") == .script(interpreter: "/bin/zsh"))
+        // A #! line wins over the name.
+        #expect(try ChamberImage.kind(of: Data("#!/bin/bash\necho\n".utf8), name: "x.py") == .script(interpreter: "/bin/bash"))
+    }
+
+    @Test func pythonAndPerlSamplesRunWithTheirInterpreter() throws {
+        let tmp = try TempDir()
+        let e = try entries(tmp, sample: "#!/usr/bin/env python3\nprint(1)\n", name: "steal.py")
+        let initScript = String(decoding: try #require(e["init"]).data, as: UTF8.self)
+        #expect(initScript.contains("/usr/bin/python3 ./steal.py"))
+    }
+
+    @Test func sleepIsAStandInThatOnlyWritesDownTheWait() throws {
+        let tmp = try TempDir()
+        let root = try fakeRootfs(tmp)
+        try FileManager.default.createSymbolicLink(
+            atPath: root.appendingPathComponent("bin/sleep").path, withDestinationPath: "/bin/busybox")
+        let f = try tmp.file("Downloads/x.sh", "sleep 600\n")
+        let data = try ChamberImage.build(rootfs: root, sample: ChamberSample(pinning: f), seconds: 30)
+        let e = Dictionary(try CPIOReader.entries(data).map { ($0.name, $0) }, uniquingKeysWith: { _, b in b })
+        for path in ["bin/sleep", "usr/bin/sleep"] {
+            let stub = try #require(e[path], "\(path) missing")
+            #expect(stub.mode & 0o170000 == 0o100000, "\(path) is still busybox's link")
+            let text = String(decoding: stub.data, as: UTF8.self)
+            #expect(text.contains("\(ChamberImage.recordsDir)"))
+            // It must never wait itself.
+            #expect(!text.split(separator: "\n").dropFirst().contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("sleep") })
+        }
+        // The agent prints what the stand-ins wrote down, after the trace.
+        let initScript = String(decoding: try #require(e["init"]).data, as: UTF8.self)
+        #expect(initScript.contains("==MACX-SLEEPS=="))
+        #expect(initScript.contains("==MACX-REQUESTS=="))
+        // The records and the trace live outside /tmp, so a script cleaning up its temp files can't wipe them.
+        #expect(initScript.contains("-o \(ChamberImage.recordsDir)/trace"))
+        #expect(e[String(ChamberImage.recordsDir.dropFirst())] != nil)
     }
 
     @Test func refusesWhatCantRunInLinux() {
         #expect(throws: ChamberImage.Problem.self) { try ChamberImage.kind(of: Data([0xCF, 0xFA, 0xED, 0xFE, 1, 2, 3, 4])) }  // Mach-O
         #expect(throws: ChamberImage.Problem.self) { try ChamberImage.kind(of: Data([0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2])) }  // universal
         #expect(throws: ChamberImage.Problem.self) { try ChamberImage.kind(of: Data("FasdUAS 1.101.10".utf8)) }  // compiled AppleScript
-        #expect(throws: ChamberImage.Problem.self) { try ChamberImage.kind(of: Data("#!/usr/bin/python3\nprint(1)\n".utf8)) }
+        #expect(throws: ChamberImage.Problem.self) { try ChamberImage.kind(of: Data("#!/usr/bin/ruby\nputs 1\n".utf8)) }
+        #expect(throws: ChamberImage.Problem.self) { try ChamberImage.kind(of: Data("#!/usr/bin/env node\n".utf8)) }
+        #expect(throws: ChamberImage.Problem.self) { try ChamberImage.kind(of: Data("#!/usr/bin/osascript\nbeep\n".utf8)) }
     }
 
     @Test func sampleNamesAreMadeSafe() {

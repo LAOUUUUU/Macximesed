@@ -14,7 +14,7 @@ public enum ChamberSession {
 
         public var description: String {
             switch self {
-            case .notSetUp: "The chamber isn't set up yet. Run: macx chamber setup"
+            case .notSetUp: "The chamber isn't set up yet, or is out of date. Run: macx chamber setup"
             case .unreadable: "The file can't be read."
             case .knownMalware(let name): "Known malware (\(name)). It doesn't need the chamber: don't open it."
             case .cantRun(let why): why
@@ -52,7 +52,15 @@ public enum ChamberSession {
     /// Whether the chamber can take this file at all: a script it has an interpreter for.
     public static func canRun(_ url: URL) -> Bool {
         guard let head = try? FileHandle(forReadingFrom: url).read(upToCount: 512) else { return false }
-        return (try? ChamberImage.kind(of: head)) != nil
+        return (try? ChamberImage.kind(of: head, name: url.lastPathComponent)) != nil
+    }
+
+    /// The interpreter's name ("zsh", "python3", "perl"), or nil when the chamber can't run it.
+    static func interpreter(of url: URL) -> String? {
+        guard let head = try? FileHandle(forReadingFrom: url).read(upToCount: 512),
+            case .script(let path) = try? ChamberImage.kind(of: head, name: url.lastPathComponent)
+        else { return nil }
+        return (path as NSString).lastPathComponent
     }
 
     public static func isSetUp(store: ChamberStore = ChamberStore()) -> Bool {
@@ -88,9 +96,13 @@ public enum ChamberSession {
         guard run.console.ready else { throw Problem.didNotStart(seconds: Int(run.seconds)) }
         progress(.judging)
         let parsed = StraceLog.parse(run.console.trace)
-        let report = ChamberJudge(guestHome: URL(fileURLWithPath: ChamberImage.guestHome)).judge(
+        var report = ChamberJudge(guestHome: URL(fileURLWithPath: ChamberImage.guestHome)).judge(
             events: parsed.events, samplePID: parsed.events.first?.process?.pid, skipped: parsed.skipped,
-            truncated: !run.console.complete)
+            truncated: !run.console.complete, requests: ChamberRequest.parse(run.console.requests),
+            sleeps: ChamberSleeps.parse(run.console.sleeps))
+        if report.verdict == .nothingSeen, ["python3", "perl"].contains(Self.interpreter(of: sample.url)) {
+            report.summary += " Python's and Perl's own waits aren't skipped yet, so a long one can outlast the run."
+        }
         return Outcome(sample: sample, report: report, run: run)
     }
 }

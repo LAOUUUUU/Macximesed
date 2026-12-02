@@ -86,8 +86,12 @@ public struct ChamberJudge: Sendable {
         return judge(events: parsed.events, samplePID: samplePID, skipped: parsed.skipped, truncated: parsed.truncated)
     }
 
-    /// From events already parsed (the light chamber's strace log goes through `StraceLog`).
-    public func judge(events: [ESEvent], samplePID: Int?, skipped: Int = 0, truncated: Bool = false) -> ChamberReport {
+    /// From events already parsed (the light chamber's strace log goes through `StraceLog`), plus what the network
+    /// and sleep stand-ins wrote down.
+    public func judge(
+        events: [ESEvent], samplePID: Int?, skipped: Int = 0, truncated: Bool = false, requests: [ChamberRequest] = [],
+        sleeps: [Double] = []
+    ) -> ChamberReport {
         let parsed = ChamberLog.Parsed(events: events, skipped: skipped, truncated: truncated)
         let rules = WatchRules(home: guestHome, signatures: GuestSignatures(), feed: nil)
         var tree: Set<Int> = samplePID.map { [$0] } ?? []
@@ -145,6 +149,7 @@ public struct ChamberJudge: Sendable {
                 if gap >= 0, gap <= quitWindow { quitAfterVMCheck = true }
             }
         }
+        for a in networkAndSleepRules(requests: requests, sleeps: sleeps) { keep(a) }
         if quitAfterVMCheck {
             keep(
                 WatchAlert(
@@ -187,7 +192,7 @@ public struct ChamberJudge: Sendable {
                     processPath: who)
             ]
         }
-        if e.kind == "exec", let t = e.target, ["curl", "wget"].contains((t.path as NSString).lastPathComponent),
+        if e.kind == "exec", let t = e.target, ["curl", "wget", "nscurl"].contains((t.path as NSString).lastPathComponent),
             let url = e.args.dropFirst().first(where: { $0.hasPrefix("http://") || $0.hasPrefix("https://") || $0.hasPrefix("ftp://") })
         {
             return [
