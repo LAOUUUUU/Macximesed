@@ -1,0 +1,30 @@
+# Never listed, not even below the name: big file, paste and code hosts that ordinary downloads come from, where a bad
+# file is only ever one link (list the exact link instead). One name per line.
+github.com
+githubusercontent.com
+gitlab.com
+bitbucket.org
+sourceforge.net
+dropbox.com
+dropboxusercontent.com
+drive.google.com
+docs.google.com
+googleusercontent.com
+onedrive.live.com
+1drv.ms
+icloud.com
+mega.nz
+mediafire.com
+box.com
+wetransfer.com
+discord.com
+discordapp.com
+discordapp.net
+telegram.org
+t.me
+pastebin.com
+catbox.moe
+gofile.io
+pixeldrain.com
+transfer.sh
+file.io

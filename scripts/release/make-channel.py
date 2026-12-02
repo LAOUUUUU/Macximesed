@@ -16,6 +16,8 @@ p.add_argument("--minimum-safe"), p.add_argument("--reason"), p.add_argument("--
 p.add_argument("--clear-floor", action="store_true")
 p.add_argument("--hash-feed", help="feed file to record (its SHA-256 goes into the signed channel)")
 p.add_argument("--hash-feed-url", default="https://laouuuuu.github.io/Macximesed/feed/v1.json")
+p.add_argument("--indicator-feed", help="bad-site list to record (its SHA-256 goes into the signed channel)")
+p.add_argument("--indicator-feed-url", default="https://laouuuuu.github.io/Macximesed/feed/indicators-v1.json")
 p.add_argument("--out", required=True)
 a = p.parse_args()
 
@@ -74,6 +76,13 @@ if a.hash_feed:
                            "count": len(json.loads(raw).get("entries", []))}
 elif "hashFeed" in prev:
     channel["hashFeed"] = prev["hashFeed"]
+if a.indicator_feed:
+    raw = open(a.indicator_feed, "rb").read()
+    lists = json.loads(raw)
+    channel["indicatorFeed"] = {"url": a.indicator_feed_url, "sha256": hashlib.sha256(raw).hexdigest(),
+                                "count": sum(len(lists.get(k, {})) for k in ("domains", "urls", "ips"))}
+elif "indicatorFeed" in prev:
+    channel["indicatorFeed"] = prev["indicatorFeed"]
 
 with open(a.out, "w") as f:
     json.dump(channel, f, sort_keys=True, separators=(",", ":"))

@@ -75,6 +75,9 @@ jobs:
           # The malware hash feed: curated list plus MalwareBazaar tags when a key is set.
           python3 -I scripts/release/make-feed.py out/feed/v1.json
           args+=(--hash-feed out/feed/v1.json)
+          # The bad-site list: curated reports, TweetFeed (CC0) and Feodo Tracker (CC0), popular sites left out.
+          python3 -I scripts/release/make-indicators.py out/feed/indicators-v1.json
+          args+=(--indicator-feed out/feed/indicators-v1.json)
           python3 -I scripts/release/make-channel.py "${args[@]}"
       - name: Sign
         env:
