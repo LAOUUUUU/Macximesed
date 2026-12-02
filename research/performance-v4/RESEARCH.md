@@ -1,6 +1,6 @@
 # Research: Performance round 4 (storage, startup weight, memory, heat history, energy) and app polish
 **Date:** 2026-12-02
-**Status:** Complete, waiting for Lao's OK. Nothing below is built yet, except where it says *built*.
+**Status:** Approved by Lao 2026-12-02 ("Yes, build it"); all 12 items built the same night. Results at the end.
 **Researcher:** Claude Code
 
 ## Question
@@ -115,3 +115,23 @@ Asked by the coordinator on Lao's behalf (2026-12-01): "make Macximesed faster a
 - [ ] Lao: OK the plan (or pick items), answer item 7 (a/b/c) and item 1 (install.sh).
 - [ ] Coordinator: route the `open -a` signer gap (item 12) to the sharper-checks session.
 - [ ] Lao: reinstall when ready, so the daemon's footprint (item 10) can be measured.
+
+## Results (built 2026-12-02, branch claude/perf-round4-9daff8)
+Lao approved the plan as written and picked **clean + purge** for item 7.
+
+| # | Item | Built | Measured / checked | Not checked |
+|---|---|---|---|---|
+| 1 | Command Line Tools build | `scripts/swift.sh` (typechecks a tiny `@State` view, falls back to the newest SDK that builds; Swift Testing plugin path for `test`); `install.sh` uses it | Release build and an install into a throwaway folder, ad-hoc signed | Lao's own install |
+| 2 | Developer storage | Cargo's registry and Go's module cache in the Safe tier; simulators, Xcode archives, iOS backups (Full Disk Access only) reported with the tool's way out; the undo store can delete read-only trees | Cargo: 2.3 GB on the test Mac; simulators 238 MB; `macx clean --dry-run` takes 4.7 s | Go (not installed there) |
+| 3 | Why a cache isn't picked | On the row; caches titled by their app | Snapshots, light and dark | |
+| 4 | Login items | The watch saves the user's own from `sfltool dumpbtm` hourly (0600, chowned); the page ranks them | Parser tested on a fixture shaped like a real dump | The live daemon run |
+| 5 | Swap growth | 1 GB+ in 10 minutes names the three apps that grew most | Tests | A real swap storm |
+| 6 | Heat history | The watch, every minute; Why it's slow and `daemon status` | ~7 ms per warm minute's CPU snapshot + 1.5 ms write (debug build), so ~0.015% CPU while warm | The live daemon run |
+| 7 | Weekly clean | `macx clean --schedule`, Clean > Clean every week, 14-day purge of its own batches only | Tests; a dev build refuses to schedule itself | Switching it on for real (installs a launch agent: Lao's call) |
+| 8 | Energy (experimental) | Watch ledger every 5 min, `macx top --energy` | Live 10 s run works | Ranking against Activity Monitor (needed before it goes in the app) |
+| 9 | Battery notes | Low Power Mode on while plugged in; worn battery (raw max ÷ design) | Tests | |
+| 10 | Own cost | Watch writes `footprint.json`; `daemon status` and Settings show it | Dev app: shown in Settings | The daemon's figure |
+| 11 | Performance page | `MACX_APP_OPEN=performance`; Boost state written only when it changes | Page open: 0.10 s CPU per 60 s (0.17%), 87 MB, debug build, display asleep; warm first draws 52–79 ms | Drawing cost with the screen on. Splitting the sampled state out of the page was tried and reverted, since nothing could be measured |
+| 12 | Polish | Filters (⌘F), ⌘R, Add a game…, row errors, pinned Apps headers, header buttons keep their size, VoiceOver names for ⓘ | Snapshots | |
+
+Still open: the `open -a` signer gap in `macx persist` (for the sharper-checks session); per-process compressed memory and IOHID temperatures stay out (see *Not doing*).
