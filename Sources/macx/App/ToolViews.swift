@@ -360,6 +360,18 @@ struct CheckView: View {
                         "by \(q.agent ?? "an unknown app")"
                             + (q.date.map { ", \(DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .short))" } ?? ""))
                 }
+                if let o = r.origin {
+                    GridRow {
+                        Text("From").foregroundStyle(Ink.grey).font(Fonts.sans(12.5))
+                        HStack(spacing: 4) {
+                            Text(o.shownHost ?? "an unknown site").font(Fonts.sans(13)).textSelection(.enabled)
+                            InfoButton(
+                                text: "Where the browser says this was downloaded from. Private windows don't record it.",
+                                detail: [o.page.map { "Page: \($0)" }, o.link.map { "File: \($0)" }].compactMap { $0 }
+                                    .joined(separator: "\n"))
+                        }
+                    }
+                }
                 fact("SHA-256", r.sha256, mono: true)
                 ForEach(Array(r.installs.enumerated()), id: \.offset) { _, i in
                     fact("Installs", i.label + (i.path.map { " → \($0)" } ?? ""), mono: true)
