@@ -30,7 +30,13 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - **Snapshots draw whole pages:** `MACX_APP_SNAPSHOT_SIZE=WxH` sets the window size, the Performance page waits for its second sample before it's drawn (it used to be caught mid-animation), and its whole scrolled content is saved too (`*-performance-full.png`).
 - **Closing the app window frees it:** the pages, their memory and their timers are dropped when you close the window, and rebuilt when you open it again.
 
+- **Filters and shortcuts:** Apps and Startup items have a *Filter* box (⌘F; Escape clears it) that matches names, bundle IDs, labels, paths and programs, and *Scan again* answers ⌘R (Apps has one now too). The Performance tab has *Add a game…* (pick an app; it runs `macx games add`) instead of pointing to Terminal, and Games comes before While playing.
+- **Errors where they happened:** a tweak or launch agent that fails to switch says why under its own row, in ink; other failures show at the top of the page in ink rather than grey.
+
 ### Fixed
+- **Page headers squeezed their buttons** to "…" when the sentence beside them was long (Apps: the On | Off switch and Scan again). The buttons keep their size now and the sentence wraps.
+- **Apps' column names didn't line up** with the rows when a scroll bar took space; they scroll with the rows now, pinned at the top.
+- **VoiceOver** heard "More information" for every ⓘ; each one now names what it explains ("About Small boosts").
 - **Building on a Mac with only the Command Line Tools:** the macOS 27.2 SDK made SwiftUI's `@State` a macro whose plugin the Command Line Tools don't ship, so `scripts/install.sh` failed. It now builds through `scripts/swift.sh`, which checks a tiny `@State` view with the active SDK and, if that fails, uses the newest installed SDK where it compiles (26.5 today); `scripts/swift.sh test` also adds the Swift Testing plugin folder. With Xcode, nothing changes.
 - **Startup items:** the status bar counted every finding ("2 to look at") while the page counted medium and up ("One needs a look"). Both count medium and up now.
 - **Apps:** the *Unused for 90 days only* switch in the header had no label on screen.

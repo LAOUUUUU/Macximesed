@@ -169,6 +169,8 @@ struct SeverityWord: View {
 struct InfoButton: View {
     let text: String
     var detail: String?
+    /// What it explains ("Small boosts"), so VoiceOver says "About Small boosts" instead of a row of "More information".
+    var about: String?
     @State private var open = false
 
     var body: some View {
@@ -180,7 +182,7 @@ struct InfoButton: View {
         .buttonStyle(.plain)
         .foregroundStyle(Ink.grey)
         .help(text)
-        .accessibilityLabel("More information")
+        .accessibilityLabel(about.map { "About \($0)" } ?? "More information")
         .accessibilityHint(text)
         // A real popover: its own window above the page, fully opaque, so nothing on the page can show through it
         // or be drawn over it (the old in-page panel let later rows paint on top).
@@ -239,7 +241,8 @@ struct PageHeader<Actions: View>: View {
                     }
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 8) { actions() }
+                // Buttons and switches keep their size; the sentence wraps instead (it used to squeeze them to "…").
+                HStack(spacing: 8) { actions() }.fixedSize()
             }
             .padding(.horizontal, 48).padding(.top, 56).padding(.bottom, 28)
             .reveal(rise: 4)

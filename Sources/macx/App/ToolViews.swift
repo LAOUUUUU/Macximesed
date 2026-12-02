@@ -30,6 +30,8 @@ struct Loading: View {
 struct StartupView: View {
     @Bindable var model: AppModel
     @State private var note: String?
+    @State private var query = ""
+    @FocusState private var filtering: Bool
 
     struct Flagged: Identifiable {
         var item: PersistenceItem
@@ -72,12 +74,14 @@ struct StartupView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(label: "Startup items", headline: headline, sentence: sentence) {
+                FilterField(query: $query, focused: $filtering)
                 Button("Scan again") { scan() }.buttonStyle(PlainButtonStyle()).disabled(model.startupItems == nil)
+                    .keyboardShortcut("r", modifiers: .command)
                 Button("Set as baseline") { setBaseline() }.buttonStyle(PlainButtonStyle()).disabled(model.startupItems == nil)
             }
             if let items = model.startupItems {
-                let flagged = flagged
                 let flaggedKeys = Set(flagged.map(\.id))
+                let flagged = flagged.filter { $0.item.matches(query) }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if !flagged.isEmpty {
@@ -86,7 +90,7 @@ struct StartupView: View {
                                 row(f.item, severity: f.severity, why: f.titles.joined(separator: "\n")).reveal(i)
                             }
                         }
-                        let known = items.filter { !flaggedKeys.contains($0.key) }
+                        let known = items.filter { !flaggedKeys.contains($0.key) && $0.matches(query) }
                         groupHeader("Known", known.count)
                         ForEach(Array(known.enumerated()), id: \.element.key) { i, item in
                             row(item, severity: nil, why: nil).reveal(flagged.count + i)
@@ -132,7 +136,7 @@ struct StartupView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text(name).font(Fonts.sans(13.5)).lineLimit(1)
-                        if let why { InfoButton(text: why, detail: item.program) }
+                        if let why { InfoButton(text: why, detail: item.program, about: name) }
                     }
                     Text(ProtectionView.short(item.path)).font(Fonts.mono(11)).foregroundStyle(Ink.grey).lineLimit(1)
                         .truncationMode(.middle)
@@ -650,7 +654,7 @@ struct CleanView: View {
                         Text(item.title).font(Fonts.sans(13.5)).foregroundStyle(blocked ? Ink.grey : Ink.text)
                         InfoButton(
                             text: "Belongs to: \(item.owner.label).",
-                            detail: item.paths.map { ProtectionView.short($0.path) }.prefix(6).joined(separator: "\n"))
+                            detail: item.paths.map { ProtectionView.short($0.path) }.prefix(6).joined(separator: "\n"), about: item.title)
                     }
                     // Why it isn't picked, on the row itself rather than only behind the ⓘ.
                     if let why = item.holdBack { Text(why).font(Fonts.sans(12)).foregroundStyle(Ink.grey) }
@@ -671,7 +675,8 @@ struct CleanView: View {
                 SectionLabel(text: "Developer storage")
                 InfoButton(
                     text:
-                        "Big folders from developer tools that Clean doesn't move: the only clean way to remove them deletes for good, so it's left to the tool that owns them."
+                        "Big folders from developer tools that Clean doesn't move: the only clean way to remove them deletes for good, so it's left to the tool that owns them.",
+                    about: "Developer storage"
                 )
                 Spacer()
             }
@@ -773,9 +778,11 @@ struct AppsView: View {
     @Bindable var model: AppModel
     @State private var note: String?
     @State private var unusedOnly = false
+    @State private var query = ""
+    @FocusState private var filtering: Bool
 
     var shown: [AppInfo] {
-        let all = (model.apps ?? []).filter { !$0.isOnSystemVolume }
+        let all = AppScanner.matching((model.apps ?? []).filter { !$0.isOnSystemVolume }, query: query)
         return unusedOnly ? AppScanner.unused(all, olderThanDays: 90) : all
     }
 
@@ -790,20 +797,34 @@ struct AppsView: View {
                 Text("Unused for 90 days only").font(Fonts.sans(12)).foregroundStyle(Ink.grey).accessibilityHidden(true)
                 TwoState(label: "Unused for 90 days only", isOn: unusedOnly) { unusedOnly = $0 }
                     .help("Only apps not opened for 90 days")
+                FilterField(query: $query, focused: $filtering)
+                Button("Scan again") {
+                    model.apps = nil
+                    scan()
+                }
+                .buttonStyle(PlainButtonStyle()).disabled(model.apps == nil)
+                .keyboardShortcut("r", modifiers: .command)
             }
             if model.apps != nil {
-                HStack(spacing: 20) {
-                    Text("Name").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Size").frame(width: 80, alignment: .trailing)
-                    Text("Last used").frame(width: 120, alignment: .trailing)
-                    Text("").frame(width: 90)
-                }
-                .font(Fonts.sans(11.5, .medium).lowercaseSmallCaps()).tracking(1.3).foregroundStyle(Ink.grey)
-                .padding(.horizontal, 48).padding(.top, 12).padding(.bottom, 8)
-                Hairline().padding(.horizontal, 48)
                 ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(shown.enumerated()), id: \.element.url) { i, app in row(app).reveal(i) }
+                    // The column names scroll with the rows (pinned at the top), so a scroll bar narrows both alike.
+                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        Section {
+                            ForEach(Array(shown.enumerated()), id: \.element.url) { i, app in row(app).reveal(i) }
+                        } header: {
+                            VStack(spacing: 0) {
+                                HStack(spacing: 20) {
+                                    Text("Name").frame(maxWidth: .infinity, alignment: .leading)
+                                    Text("Size").frame(width: 80, alignment: .trailing)
+                                    Text("Last used").frame(width: 120, alignment: .trailing)
+                                    Text("").frame(width: 90)
+                                }
+                                .font(Fonts.sans(11.5, .medium).lowercaseSmallCaps()).tracking(1.3).foregroundStyle(Ink.grey)
+                                .padding(.top, 12).padding(.bottom, 8)
+                                Hairline()
+                            }
+                            .background(Ink.paper)
+                        }
                     }
                     .padding(.horizontal, 48).padding(.bottom, 32)
                 }
@@ -882,5 +903,24 @@ struct AppsView: View {
         } catch {
             note = "Couldn't remove \(app.name): \(error.localizedDescription)"
         }
+    }
+}
+
+/// A small filter box for a page's header. ⌘F puts the cursor in it; Escape clears it.
+struct FilterField: View {
+    @Binding var query: String
+    var focused: FocusState<Bool>.Binding
+
+    var body: some View {
+        TextField("Filter", text: $query)
+            .textFieldStyle(.roundedBorder).frame(width: 160)
+            .focused(focused)
+            .onExitCommand { query = "" }
+            .accessibilityLabel("Filter")
+            .background {
+                // ⌘F, without a visible button of its own.
+                Button("Filter") { focused.wrappedValue = true }.keyboardShortcut("f", modifiers: .command)
+                    .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+            }
     }
 }

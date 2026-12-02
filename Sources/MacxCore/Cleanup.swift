@@ -39,7 +39,7 @@ public struct CleanupItem: Sendable, Equatable {
             if case .app(let name, _) = owner, user == name { return "\(name) is running, so it's left alone until it quits." }
             return "In use by \(user), so it's left alone."
         }
-        if owner == .unknown { return "Owner unknown, so it isn't picked by itself. Pick it if you know it's only a cache." }
+        if owner == .unknown { return "Owner unknown, so it's only cleaned if you pick it." }
         return nil
     }
 }

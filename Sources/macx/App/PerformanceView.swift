@@ -1,6 +1,7 @@
 import AppKit
 import MacxCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Performance: what's using the Mac and whether it's throttling, Boost, the reversible tweaks, and games.
 /// Every action runs the app's own `macx` (the same code as `macx top`, `boost`, `tune` and `games`).
@@ -31,6 +32,13 @@ struct PerformanceView: View {
     @State private var timeMachineSetUp = false
     @State private var busy: String?
     @State private var note: String?
+    /// The last failed action of a row, shown under that row (in ink) instead of at the top of the page.
+    @State private var failure: Failure?
+
+    struct Failure: Equatable {
+        var key: String
+        var text: String
+    }
     @State private var hooks = GameHooks.load()
     @State private var jitter: String?
     @State private var socdPermitted = SOCDController.permitted
@@ -83,14 +91,14 @@ struct PerformanceView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let note { Text(note).font(Fonts.sans(13)).foregroundStyle(Ink.grey).padding(.top, 18).transition(.opacity) }
+                    if let note { Text(note).font(Fonts.sans(13)).foregroundStyle(Ink.text).padding(.top, 18).transition(.opacity) }
                     if !insights.isEmpty { whySlow.transition(.opacity) }
                     live.reveal(0)
                     if !boosts.isEmpty { smallBoosts.transition(.opacity) }
                     tune.reveal(1)
                     if !agentCosts.isEmpty { startsAtLogin.reveal(2) }
-                    whilePlaying.reveal(3)
-                    gamesSection.reveal(4)
+                    gamesSection.reveal(3)
+                    whilePlaying.reveal(4)
                     gameTips.reveal(5)
                     RiskySection(model: model).reveal(6)
                 }
@@ -211,6 +219,7 @@ struct PerformanceView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(c.agent.name).font(Fonts.sans(13.5)).lineLimit(1)
                         Text(c.agent.label).font(Fonts.mono(11)).foregroundStyle(Ink.grey).lineLimit(1).truncationMode(.middle)
+                        failed("agent:" + c.agent.label)
                     }
                     Spacer()
                     Text(
@@ -282,6 +291,7 @@ struct PerformanceView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t.title).font(Fonts.sans(13.5))
                         Text(t.why).font(Fonts.sans(12)).foregroundStyle(Ink.grey)
+                        failed(t.id)
                     }
                     Spacer()
                     TwoState(label: t.title, isOn: applied.contains(t.id)) { on in setTweak(t.id, on: on) }
@@ -304,8 +314,7 @@ struct PerformanceView: View {
             )
             if let games {
                 if games.isEmpty {
-                    Text("No games found. Add one in Terminal: macx games add PATH").font(Fonts.sans(13)).foregroundStyle(Ink.grey)
-                        .padding(.vertical, 12)
+                    Text("No games found yet.").font(Fonts.sans(13)).foregroundStyle(Ink.grey).padding(.top, 12)
                 }
                 ForEach(Array(games.enumerated()), id: \.element.url) { i, g in
                     HStack(alignment: .firstTextBaseline, spacing: 16) {
@@ -331,6 +340,12 @@ struct PerformanceView: View {
                     .background(alignment: .bottom) { Hairline() }
                     .reveal(i, rise: 3)
                 }
+                HStack(spacing: 10) {
+                    Button("Add a game…") { addGame() }.buttonStyle(PlainButtonStyle()).disabled(busy != nil)
+                    failed("add-game")
+                    Spacer()
+                }
+                .padding(.vertical, 10)
             } else {
                 HairlineProgress().padding(.vertical, 14)
             }
@@ -386,7 +401,8 @@ struct PerformanceView: View {
                     Text("SOCD (snap tap)").font(Fonts.sans(13.5))
                     InfoButton(
                         text:
-                            "Of A and D (or W and S) held together, the game only sees the one pressed last. Switch it on per game below. CS2 kicks players for it on official servers and ESL bans it, so only use it where it's allowed. Macximesed sees your key presses only while that game is in front, and keeps nothing."
+                            "Of A and D (or W and S) held together, the game only sees the one pressed last. Switch it on per game below. CS2 kicks players for it on official servers and ESL bans it, so only use it where it's allowed. Macximesed sees your key presses only while that game is in front, and keeps nothing.",
+                        about: "SOCD"
                     )
                 }
                 if socdPermitted {
@@ -464,7 +480,7 @@ struct PerformanceView: View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 SectionLabel(text: title)
-                InfoButton(text: info)
+                InfoButton(text: info, about: title)
                 Spacer()
             }
             .padding(.top, 28).padding(.bottom, 6)
@@ -521,15 +537,47 @@ struct PerformanceView: View {
         }
     }
 
-    func run(_ title: String, _ args: [String], then done: @escaping (Int32, String) -> Void = { _, _ in }) {
+    /// - key: the row the action belongs to; a failure shows under that row (else at the top of the page).
+    func run(
+        _ title: String, _ args: [String], key: String? = nil, then done: @escaping (Int32, String) -> Void = { _, _ in }
+    ) {
         busy = title
         let job = model.begin(title)
         Task {
             let (code, out) = await AppModel.runMacx(args)
             busy = nil
             model.end(job, code == 0 ? title.replacingOccurrences(of: "…", with: "") + ": done" : title + ": didn't work")
-            if code != 0 { Motion.animate { note = out.split(separator: "\n").last.map(String.init) ?? "It didn't work." } }
+            let message = out.split(separator: "\n").last.map(String.init) ?? "It didn't work."
+            Motion.animate {
+                if code != 0, let key {
+                    failure = Failure(key: key, text: message)
+                } else if code != 0 {
+                    note = message
+                } else if failure?.key == key {
+                    failure = nil
+                }
+            }
             done(code, out)
+        }
+    }
+
+    /// The failure of this row's last action, if it failed.
+    @ViewBuilder func failed(_ key: String) -> some View {
+        if let failure, failure.key == key {
+            Text(failure.text).font(Fonts.sans(12)).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity)
+        }
+    }
+
+    /// `macx games add PATH` for an app you pick, then the list again.
+    func addGame() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.prompt = "Add"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        run("Adding \(url.deletingPathExtension().lastPathComponent)", ["games", "add", url.path], key: "add-game") { code, _ in
+            if code == 0 { loadGames() }
         }
     }
 
@@ -548,14 +596,14 @@ struct PerformanceView: View {
         let id = "agent:" + a.label
         run(
             startsAtLogin ? "Letting \(a.name) start at login" : "Stopping \(a.name) from starting at login",
-            ["tune", startsAtLogin ? "undo" : "apply", id]
+            ["tune", startsAtLogin ? "undo" : "apply", id], key: id
         ) { _, _ in
             Motion.animate { applied = Set(Tune.applied()) }
         }
     }
 
     func setTweak(_ id: String, on: Bool) {
-        run(on ? "Turning on \(id)" : "Putting back \(id)", ["tune", on ? "apply" : "undo", id]) { _, _ in
+        run(on ? "Turning on \(id)" : "Putting back \(id)", ["tune", on ? "apply" : "undo", id], key: id) { _, _ in
             Motion.animate { applied = Set(Tune.applied()) }
         }
     }
