@@ -84,10 +84,16 @@ public struct SwapTrend: Sendable {
         let minutes = max(1, Int((last.time.timeIntervalSince(first.time) / 60).rounded()))
         var advice = "The Mac is writing memory to disk, which is slow."
         if let before = readings.first(where: { $0.apps != nil })?.apps, let now = readings.last(where: { $0.apps != nil })?.apps {
-            let grew = now.compactMap { app, bytes in bytes > before[app, default: 0] ? (app, bytes - before[app, default: 0]) : nil }
-                .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }.prefix(3).map(\.0)
-            if !grew.isEmpty {
-                let names = grew.count == 1 ? grew[0] : grew.dropLast().joined(separator: ", ") + " and " + grew.last!
+            // Plain steps: CI's compiler gave up type-checking this as one chained expression.
+            var growth: [(app: String, bytes: UInt64)] = []
+            for (app, bytes) in now {
+                let was = before[app, default: 0]
+                if bytes > was { growth.append((app: app, bytes: bytes - was)) }
+            }
+            growth.sort { a, b in a.bytes != b.bytes ? a.bytes > b.bytes : a.app < b.app }
+            let grew: [String] = growth.prefix(3).map { $0.app }
+            if let lastName = grew.last {
+                let names: String = grew.count == 1 ? lastName : grew.dropLast().joined(separator: ", ") + " and " + lastName
                 advice = "\(names) grew the most since then. Quitting one of them stops the Mac writing memory to disk, which is slow."
             }
         }
