@@ -1,0 +1,3 @@
+#!/bin/sh
+# A script named like a text file (make-samples.sh marks its copy executable).
+echo macximesed test sample

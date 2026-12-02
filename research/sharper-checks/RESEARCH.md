@@ -1,6 +1,6 @@
 # Research: Sharper checks (bad sites, where a download came from, disguised files)
 **Date:** 2026-12-01
-**Status:** Complete. Waiting for Lao's approval.
+**Status:** Approved by Lao 2026-12-01 with the recommended picks; built 2026-12-02 (see *As built* at the end).
 **Researcher:** Claude Code (session "sharper checks", branch `claude/sharper-checks-1b072f`)
 
 ## Question
@@ -211,3 +211,14 @@ Done when: the plan is built, static eval still 17/17 attacks flagged and 0/11 i
 - [ ] Lao: approve the plan and pick decisions 1–3.
 - [ ] Build steps 1–11 test-first on `claude/sharper-checks-1b072f`, committing per step.
 - [ ] Lao: pause the watch for the static eval, and run `scripts/eval/real-files.sh` in Terminal.app.
+
+## As built (2026-12-02)
+All 11 steps are built on `claude/sharper-checks-1b072f`. Where the build differs from the plan above:
+- **SSL Blacklist is gone.** abuse.ch retired its IP list on 2025-01-03 (the CSV is now only a header), so the "tracker" source is Feodo Tracker alone (CC0, a handful of addresses). Network-follower matches come mostly from curated and TweetFeed addresses.
+- **Curated seed: 6 entries**, copied from the IOC sections of Unit 42's AMOS report and Malwarebytes' SHub report. Microsoft's ClickFix report was left out because its IOC list couldn't be read word for word; SentinelOne's page refused the fetch. More entries go in by hand, each with its link.
+- **First real build** (2026-12-01): 5,298 entries (1,878 domains, 2,525 links, 895 addresses), 140 KB; 78 left out as popular or shared sites. Dynamic-DNS providers (MISP's list) and blog platforms count as shared platforms: only a customer's own subdomain can be listed.
+- **`.terminal` key name** (`CommandString`, older `ExecutionString`) couldn't be confirmed from a primary source; both are read, and an XML file's text is scanned anyway.
+- **One signed-feed cache** (`SignedFeed.swift`) now serves the hash feed and the bad-site list; `HashFeedSource` is the same class as before under a type alias.
+- **The live watch's exec rule** is its own commit (it touches `Watch.swift`, outside this session's files): `curl`, `wget`, `nscurl`, `open` and interpreters fetching or opening a listed site raise `known-bad-site`, and `open applescript://…` raises `opens-script-editor`.
+- **Not checked here:** the static eval (needs the live watch paused on Lao's Mac), the real-files run (Lao, Terminal.app), the From row's look in the app (launching a dev build sets off the watch), browsers other than Safari, Chrome and Firefox.
+
