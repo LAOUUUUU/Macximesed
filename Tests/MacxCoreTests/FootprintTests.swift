@@ -27,6 +27,11 @@ struct FootprintTests {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("macx-footprint-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
         try mine.write(to: file)
-        #expect(SelfFootprint.read(from: file) == mine)
+        // Dates come back from JSON to within a hair (seconds since 1970 as a Double), everything else exactly.
+        let back = try #require(SelfFootprint.read(from: file))
+        #expect(abs(back.startedAt.timeIntervalSince(mine.startedAt)) < 0.001)
+        #expect(abs(back.sampledAt.timeIntervalSince(mine.sampledAt)) < 0.001)
+        #expect(back.pid == mine.pid && back.cpuSeconds == mine.cpuSeconds && back.footprintBytes == mine.footprintBytes)
+        #expect(back.peakFootprintBytes == mine.peakFootprintBytes)
     }
 }
