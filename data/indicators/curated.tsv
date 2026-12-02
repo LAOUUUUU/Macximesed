@@ -1,0 +1,11 @@
+# Bad sites from published reports on macOS malware, added by hand. One per line, tab-separated:
+# value<TAB>type (domain, url or ip)<TAB>family<TAB>https link to the public report it's from.
+# Only add what a report you can link lists as attacker-run (a C2 server, a fake download site, a payload host).
+# Never a hacked or shared site (list its exact link instead) and never a guess. make-indicators.py merges this into
+# feed/indicators-v1.json at each release; entries here count as critical.
+getmacouscloud.com	domain	AMOS	https://unit42.paloaltonetworks.com/atomic-macos-amos-stealer-activity/
+ferncore13.com	domain	AMOS	https://unit42.paloaltonetworks.com/atomic-macos-amos-stealer-activity/
+grove-89.com	domain	AMOS	https://unit42.paloaltonetworks.com/atomic-macos-amos-stealer-activity/
+cleanmymacos.org	domain	SHub Stealer	https://www.malwarebytes.com/blog/threat-intel/2026/03/fake-cleanmymac-site-installs-shub-stealer-and-backdoors-crypto-wallets
+res2erch-sl0ut.com	domain	SHub Stealer	https://www.malwarebytes.com/blog/threat-intel/2026/03/fake-cleanmymac-site-installs-shub-stealer-and-backdoors-crypto-wallets
+wallets-gate.io	domain	SHub Stealer	https://www.malwarebytes.com/blog/threat-intel/2026/03/fake-cleanmymac-site-installs-shub-stealer-and-backdoors-crypto-wallets

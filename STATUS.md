@@ -48,6 +48,18 @@ Steps 1-4 built 2026-12-01/02 on branch `claude/chamber-phase2` (not merged), ea
 - [x] 4. Chamber ART on the Mac: run 1 11/18, run 3 **18/18, 0/4 false alarms** ([results](research/evaluation/chamber-art-results.md)).
 - [ ] 5. `LD_PRELOAD` sleep shim for Python/Perl (riskiest, last).
 
+## Sharper checks (approved 2026-12-01; [brief](research/sharper-checks/RESEARCH.md))
+Known-bad sites, where a download came from, disguised files. Built on branch `claude/sharper-checks-1b072f`.
+- [x] Disguised files: content vs extension, name tricks, bookmark and `.terminal` files, AppleScript (run-only, padding, raw codes, apps), `applescript://` links.
+- [x] Download origin from the file's own `kMDItemWhereFroms`, shown as From; IP, file-drop, page-made, type-mismatch and plain-http rules.
+- [x] Bad-site list: signed `indicatorFeed` (curated reports, TweetFeed CC0, Feodo Tracker CC0; popular sites left out), built at releases by `make-indicators.py`, looked up in check, the Downloads watch, guard, guard inspect and the network follower.
+- [x] `scripts/eval/disguise.sh` (2026-12-02): 18 of 18 simulated disguises caught, 14 of 14 controls quiet.
+- [ ] Coordinator: the live watch's exec-rule lookup is two commits of their own (4276a60 and its review fix abc1160, both touch `Watch.swift`); take both or drop both.
+- [x] Static eval on f810ff7 (2026-12-02, on a GitHub macOS 26.7.2 runner so the live watch didn't need pausing): 17 of 17 attacks flagged (12 dangerous), 0 of 11 installers dangerous, unchanged. The disguise eval passed there too.
+- [x] Real files on Lao's Mac (2026-12-02, Terminal.app, with the built bad-site list): 52 items, none stricter, nothing newly dangerous; only `from-page-script` (low) on 2 downloads ([counts](research/evaluation/real-files-results.md)).
+- [ ] Lao: ask abuse.ch/Spamhaus in writing about URLhaus/ThreatFox in the public list and the MalwareBazaar hashes already in the hash feed (their terms forbid derivative works without consent).
+- [ ] The first published list comes with the next release (the channel workflow builds it).
+
 ## Check on macOS 27.3 (expected early December 2026)
 Apple's 27.3 changes Full Disk Access ([Apple's post](https://developer.apple.com/news?id=oqng0zjk), 2026-11-16): users are guided to grant only specific folders, there's a new grant prompt and a menu-bar list of apps with access, and grants made before the update stay in effect. Endpoint Security and eslogger aren't mentioned, and the new entitlements are only for backup and assistive-technology apps.
 - [ ] After updating: the background watch still says *watching* (the existing grant should carry over).

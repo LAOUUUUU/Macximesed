@@ -331,6 +331,8 @@ public enum CommandPattern: String, Codable, Sendable, CaseIterable {
     case browserDataRead = "browser-data-read"
     /// A background job started with `launchctl submit`: no launch file, so nothing to find later.
     case launchctlSubmit = "new-launch-item"
+    /// An `applescript://` link: it opens Script Editor with a script already typed in, one click from running it.
+    case opensScriptEditor = "opens-script-editor"
 
     public var title: String {
         switch self {
@@ -343,6 +345,7 @@ public enum CommandPattern: String, Codable, Sendable, CaseIterable {
         case .keychainRead: "Reads the keychain from a command line (dumps it, copies its file or takes a browser's key)"
         case .browserDataRead: "Copies or reads a browser's saved passwords or cookies"
         case .launchctlSubmit: "Starts a background job with launchctl submit (it leaves no launch file behind)"
+        case .opensScriptEditor: "Opens Script Editor with a script already typed in"
         }
     }
 
@@ -350,7 +353,7 @@ public enum CommandPattern: String, Codable, Sendable, CaseIterable {
     public var severity: Severity {
         switch self {
         case .launchctlSubmit: .medium
-        case .quarantineStrip, .vmCheck, .keychainRead, .browserDataRead: .high
+        case .quarantineStrip, .vmCheck, .keychainRead, .browserDataRead, .opensScriptEditor: .high
         case .downloadToShell, .base64ToShell, .passwordPrompt, .passwordCheck: .critical
         }
     }
@@ -392,6 +395,8 @@ public enum CommandPatterns {
             #"\b(?:\#(fileTools))\b[^;|\n]*(?:Login Data|Web Data|Cookies\.binarycookies|/Cookies["'\s]|key4\.db|logins\.json)"#
         ),
         (.launchctlSubmit, #"\blaunchctl\s+submit\b"#),
+        // Only a link that carries a script: a bare applescript:// link just opens Script Editor (and appears in docs).
+        (.opensScriptEditor, #"\bapplescript://[^\s"'<>]*[?&]script="#),
     ]
 
     /// Programs that copy, pack, query or read files.

@@ -80,6 +80,8 @@ public struct UpdateChannel: Codable, Sendable, Equatable {
     public var latest: Release
     public var minimumSafe: Floor?
     public var hashFeed: Feed?
+    /// The bad-site list (`feed/indicators-v1.json`), trusted the same way. Older files don't have it.
+    public var indicatorFeed: Feed?
     /// Absent in stable files. A file that says anything else (a beta file) is never read as the stable channel.
     public var channel: String?
 

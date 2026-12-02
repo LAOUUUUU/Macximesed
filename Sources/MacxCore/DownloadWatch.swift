@@ -37,7 +37,8 @@ public enum DownloadWatch {
     public static func alert(for r: FileReport) -> WatchAlert {
         let name = r.path.lastPathComponent
         let reasons = findings(r).sorted { $0.severity > $1.severity }.prefix(3).map(\.title)
-        let detail = ([r.path.path] + reasons).joined(separator: "\n  ")
+        let from = r.origin?.shownHost.map { "from \($0)" }
+        let detail = ([r.path.path] + [from].compactMap { $0 } + reasons).joined(separator: "\n  ")
         switch worst(r) {
         case .dangerous:
             return WatchAlert(
@@ -49,7 +50,7 @@ public enum DownloadWatch {
                 processPath: nil)
         case .ok:
             return WatchAlert(
-                rule: "download-ok", severity: .info, title: "Download checked: \(name)", detail: r.path.path, pid: nil, processPath: nil)
+                rule: "download-ok", severity: .info, title: "Download checked: \(name)", detail: detail, pid: nil, processPath: nil)
         }
     }
 

@@ -31,7 +31,7 @@ struct Check: ParsableCommand {
             }
             lookup = MalwareBazaarLookup(authKey: key)
         }
-        let checker = FileChecker(signatures: GuardedSignatureChecker(), lookup: lookup)
+        let checker = FileChecker(signatures: GuardedSignatureChecker(), lookup: lookup, indicators: IndicatorFeed.loadCached())
         var worst = Verdict.ok
         for (i, path) in paths.enumerated() {
             if i > 0 { print("") }
@@ -69,6 +69,10 @@ struct Check: ParsableCommand {
         if let q = r.quarantine {
             let when = q.date.map { DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .short) } ?? "unknown time"
             print("\(indent)  Downloaded:  by \(q.agent ?? "an unknown app"), \(when)  [quarantine \(q.flags)]")
+        }
+        if let o = r.origin {
+            print("\(indent)  From:        \(o.shownHost ?? "an unknown site")")
+            if let link = o.link { print("\(indent)               \(link.prefix(200))") }
         }
         if let h = r.sha256 { print("\(indent)  SHA-256:     \(h)") }
         if !r.installs.isEmpty {

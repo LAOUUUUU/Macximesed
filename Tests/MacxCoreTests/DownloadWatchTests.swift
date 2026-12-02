@@ -80,6 +80,15 @@ struct DownloadVerdictTests {
         #expect(DownloadWatch.alert(for: report(f, [])).severity == .info)
     }
 
+    @Test func alertsSayWhereItCameFrom() {
+        let f = URL(fileURLWithPath: "/Users/v/Downloads/App.dmg")
+        var r = report(f, [CheckFinding(rule: "unsigned", severity: .medium, title: "Not signed")])
+        r.origin = DownloadOrigin(link: "https://dl.example/App.dmg", page: "https://vendor.example/get")
+        #expect((DownloadWatch.alert(for: r).detail ?? "").contains("from vendor.example"))
+        r.findings = []
+        #expect((DownloadWatch.alert(for: r).detail ?? "").contains("from vendor.example"))
+    }
+
     @Test func aBadFileInsideADiskImageCounts() {
         let dmg = URL(fileURLWithPath: "/Users/v/Downloads/App.dmg")
         let inner = report(

@@ -216,7 +216,7 @@ public enum Verdict: String, Sendable, Comparable {
 
     /// Findings that mean "couldn't see", not "saw something bad".
     public static let unknownRules: Set<String> = [
-        "runs-unresolved-code", "computed-download", "downloads-program-to-run", "runs-generated-script",
+        "runs-unresolved-code", "computed-download", "downloads-program-to-run", "runs-generated-script", "run-only-applescript",
     ]
 
     static func from(_ findings: [CheckFinding]) -> Verdict {
@@ -256,6 +256,8 @@ public struct FileReport: Sendable {
     public var signature: SignatureInfo?
     public var gatekeeper: GatekeeperResult?
     public var quarantine: QuarantineInfo?
+    /// Where it was downloaded from (the browser's WhereFroms), for the file you checked.
+    public var origin: DownloadOrigin?
     public var sha256: String?
     public var findings: [CheckFinding] = []
     public var installs: [InstallItem] = []
@@ -276,15 +278,18 @@ public struct FileChecker: Sendable {
     var signatures: SignatureChecking
     var mounter: DiskImageMounting
     var lookup: HashLookup?
+    /// The bad-site list: where the file came from and the links inside it are looked up here, offline.
+    var indicators: IndicatorFeed?
 
     public init(
         gatekeeper: GatekeeperAssessing = SpctlAssessor(), signatures: SignatureChecking = CodeSignatureChecker(),
-        mounter: DiskImageMounting = SystemDiskImageMounter(), lookup: HashLookup? = nil
+        mounter: DiskImageMounting = SystemDiskImageMounter(), lookup: HashLookup? = nil, indicators: IndicatorFeed? = nil
     ) {
         self.gatekeeper = gatekeeper
         self.signatures = signatures
         self.mounter = mounter
         self.lookup = lookup
+        self.indicators = indicators
     }
 
     public func check(_ url: URL) throws -> FileReport {
@@ -295,9 +300,13 @@ public struct FileChecker: Sendable {
     func check(_ url: URL, depth: Int) -> FileReport {
         let kind = FileKind.of(url)
         var r = FileReport(path: url, kind: kind, quarantine: QuarantineInfo.read(url.path))
+        if depth == 0 { r.origin = DownloadOrigin.read(url.path) }
         func add(_ rule: String, _ severity: Severity, _ title: String, _ detail: String? = nil) {
             r.findings.append(CheckFinding(rule: rule, severity: severity, title: title, detail: detail))
         }
+        // What the name and the bytes say before anything else: a disguise is a finding whatever the file turns out to be.
+        r.findings += NameCheck.findings(url.lastPathComponent)
+        r.findings += disguiseFindings(url, kind: kind)
 
         switch kind {
         case .app:
@@ -305,6 +314,15 @@ public struct FileChecker: Sendable {
             r.gatekeeper = gatekeeper.assess(url.path, kind: .execute)
             r.sha256 = mainExecutable(of: url).flatMap(Self.hashFile)
             r.installs = appInstalls(url)
+            // An AppleScript app is its script: read it like a .scpt.
+            let main = url.appendingPathComponent("Contents/Resources/Scripts/main.scpt")
+            if FileManager.default.fileExists(atPath: main.path) {
+                r.findings += appleScriptFindings(main, downloaded: r.quarantine != nil).map {
+                    var f = $0
+                    f.detail = "main.scpt in the app" + ($0.detail.map { ": \($0)" } ?? "")
+                    return f
+                }
+            }
         case .machO:
             r.signature = signatures.check(url.path)
             r.sha256 = Self.hashFile(url)
@@ -327,15 +345,24 @@ public struct FileChecker: Sendable {
             if depth < 2 { r.inner = folderContents(url).map { check($0, depth: depth + 1) } }
         case .script, .text:
             r.sha256 = Self.hashFile(url)
-            if let text = try? String(contentsOf: url, encoding: .utf8) { r.findings += scan(text: text) }
+            if let text = try? String(contentsOf: url, encoding: .utf8) {
+                // A document that mentions a bad site (a saved page, a note) isn't one: only a script's links count in full.
+                r.findings += scan(text: text).map { f in
+                    guard kind == .text, f.rule == "links-to-known-bad-site" else { return f }
+                    var g = f
+                    g.severity = min(f.severity, .medium)
+                    return g
+                }
+                if kind == .script {
+                    r.findings += ScriptDisguise.findings(text, appleScript: url.pathExtension.lowercased() == "applescript")
+                }
+            }
             if kind == .script, ["command", "tool"].contains(url.pathExtension.lowercased()) {
                 add("opens-terminal", .low, "Runs in Terminal as soon as it's double-clicked")
             }
         case .appleScript:
             r.sha256 = Self.hashFile(url)
-            if let out = ProcessRunner.capture("/usr/bin/osadecompile", [url.path]), out.status == 0 {
-                r.findings += scan(text: out.stdout)
-            }
+            r.findings += appleScriptFindings(url, downloaded: r.quarantine != nil)
         case .other:
             r.sha256 = Self.hashFile(url)
         }
@@ -372,10 +399,27 @@ public struct FileChecker: Sendable {
                 add("not-notarized", .medium, "Signed but not notarized by Apple", g.source)
             }
         }
+        if let origin = r.origin {
+            let runnable =
+                [.app, .package, .diskImage, .machO, .script, .appleScript].contains(kind)
+                || FileExtensions.runnable.contains(url.pathExtension.lowercased())
+            r.findings += origin.findings(runnable: runnable)
+            if let hit = [origin.link, origin.page].compactMap({ $0 }).compactMap({ indicators?.match(url: $0) })
+                .max(by: { $0.severity < $1.severity })
+            {
+                add("from-known-bad-site", hit.severity, "Downloaded from a known bad site", hit.summary)
+            }
+        }
         if !r.installs.isEmpty {
             add(
                 "installs-background-items", .low, "Sets things up to run by itself",
                 r.installs.map(\.label).joined(separator: "; "))
+        }
+
+        // A bookmark's own link is read twice (parsed, and as the XML file's text): keep the first, from the parsed link.
+        var once: Set<String> = []
+        r.findings = r.findings.filter {
+            !["opens-script-editor", "links-to-known-bad-site"].contains($0.rule) || once.insert($0.rule).inserted
         }
 
         // Things inside a disk image or folder count for the whole file.
@@ -411,7 +455,18 @@ public struct FileChecker: Sendable {
                 out.append(CheckFinding(rule: p.rawValue, severity: severity, title: p.title, detail: detail))
             }
         }
-        return out
+        return out + linkFindings(text)
+    }
+
+    /// Links in the text to a site on the bad-site list: one finding, as serious as the worst listing.
+    func linkFindings(_ text: String) -> [CheckFinding] {
+        let hits = indicators?.hits(inText: String(text.prefix(2_000_000))) ?? []
+        guard let worst = hits.first else { return [] }
+        return [
+            CheckFinding(
+                rule: "links-to-known-bad-site", severity: worst.severity, title: "Links to a known bad site",
+                detail: hits.prefix(3).map(\.summary).joined(separator: "\n"))
+        ]
     }
 
     func mainExecutable(of app: URL) -> URL? {

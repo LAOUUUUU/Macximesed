@@ -53,6 +53,14 @@ struct UpdateReportTests {
         #expect(r.warnings.count == 1)
     }
 
+    @Test func bothListsGoBehindTheInfoButton() {
+        let out = HashFeedLine.text(count: 668) + "\n" + IndicatorFeedLine.text(count: 1) + "\nmacx 0.5.0 is up to date.\n"
+        let r = UpdateReport.parse(out, exitCode: 0)
+        #expect(r.status == .upToDate)
+        #expect(r.feed == "Malware hash feed: 668 known samples (checked offline).\nBad-site list: 1 site or address (checked offline).")
+        #expect(IndicatorFeedLine.text(count: 40_000) == "Bad-site list: 40000 sites and addresses (checked offline).")
+    }
+
     @Test func feedCountReadsRight() {
         #expect(HashFeedLine.text(count: 1) == "Malware hash feed: 1 known sample (checked offline).")
         #expect(HashFeedLine.text(count: 12) == "Malware hash feed: 12 known samples (checked offline).")

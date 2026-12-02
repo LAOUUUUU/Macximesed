@@ -102,6 +102,23 @@ public struct NetEvent: Sendable, Equatable {
     /// The alert rule that put the process under watch.
     public var reason: String
     public var connection: NetConnection
+    /// The address is on the bad-site list. Only addresses can be checked here: the kernel's socket table has no names.
+    public var listed: IndicatorFeed.Hit?
+
+    /// What the watch logs and shows: a known bad address is its own, stronger alert.
+    public var alert: WatchAlert {
+        let c = connection
+        let line = "\(c.proto.rawValue) \(c.endpoint)\(c.state.map { " (\($0))" } ?? "")\n  watched because of [\(reason)]"
+        // A report's or a tracker's listing is its own, stronger alert; a community listing alone only adds a line.
+        if let hit = listed, hit.label.confidence != .community {
+            return WatchAlert(
+                rule: "known-bad-address", severity: max(.high, hit.severity), title: "A flagged program talked to a known bad address",
+                detail: line + "\n  " + hit.summary, pid: pid, processPath: path)
+        }
+        let extra = listed.map { "\n  " + $0.summary } ?? ""
+        return WatchAlert(
+            rule: "network", severity: .high, title: "A flagged program connected out", detail: line + extra, pid: pid, processPath: path)
+    }
 }
 
 /// Follows processes behind alerts and reports each new remote endpoint once. Polling can't see
@@ -119,6 +136,8 @@ public struct NetTracker {
     let children: (Int) -> [Int]
     let followFor: TimeInterval
     let includeLoopback: Bool
+    /// Looks a remote address up on the bad-site list (offline).
+    let lookup: ((String) -> IndicatorFeed.Hit?)?
     /// Report every new connection (keyed by local port too), not just each new remote.
     let perConnection: Bool
     public private(set) var watched: [Int: Watched] = [:]
@@ -130,9 +149,11 @@ public struct NetTracker {
     public init(
         connections: @escaping (pid_t) -> [NetConnection]? = NetConnections.of(pid:),
         children: @escaping (Int) -> [Int] = ProcessTree.children(of:),
-        followFor: TimeInterval = 300, includeLoopback: Bool = false, perConnection: Bool = false
+        followFor: TimeInterval = 300, includeLoopback: Bool = false, perConnection: Bool = false,
+        lookup: ((String) -> IndicatorFeed.Hit?)? = nil
     ) {
         self.perConnection = perConnection
+        self.lookup = lookup
         self.connections = connections
         self.children = children
         self.followFor = followFor
@@ -161,7 +182,10 @@ public struct NetTracker {
             for c in conns where includeLoopback || !c.isLoopback {
                 let key = "\(w.root) \(c.proto.rawValue) \(c.endpoint)" + (perConnection ? " \(pid) \(c.localPort)" : "")
                 guard seen[w.root, default: []].insert(key).inserted else { continue }
-                out.append(NetEvent(pid: pid, path: w.path.isEmpty ? "pid \(pid)" : w.path, reason: w.reason, connection: c))
+                out.append(
+                    NetEvent(
+                        pid: pid, path: w.path.isEmpty ? "pid \(pid)" : w.path, reason: w.reason, connection: c,
+                        listed: lookup?(c.remoteAddress)))
             }
         }
         let followed = Set(watched.values.map(\.root))

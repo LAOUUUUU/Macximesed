@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CommandString</key>
+	<string>echo macximesed test sample; xattr -d com.apple.quarantine /nonexistent/Example.app</string>
+	<key>name</key>
+	<string>Setup</string>
+	<key>type</key>
+	<string>Window Settings</string>
+</dict>
+</plist>

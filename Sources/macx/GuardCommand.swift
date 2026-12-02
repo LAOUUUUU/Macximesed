@@ -13,7 +13,13 @@ struct Guard: ParsableCommand {
     static func describe(_ r: GuardResult) -> [String] {
         var lines = r.patterns.sorted { $0.rawValue < $1.rawValue }.map { "- \($0.title)  [\($0.rawValue)]" }
         lines += r.decoded.map { "- Hidden command (decoded from base64): \($0)" }
+        lines += r.listedSites.map { "- Links to a known bad site (\($0.severity.label)): \($0.summary)  [known-bad-site]" }
         return lines
+    }
+
+    /// The bad-site list, read only when the text has a link in it (the zsh hook runs `guard check` on every Enter).
+    static func indicators(for text: String) -> IndicatorFeed? {
+        text.contains("://") ? IndicatorFeed.loadCached() : nil
     }
 
     struct History: ParsableCommand {
@@ -23,7 +29,7 @@ struct Guard: ParsableCommand {
         func run() throws {
             let home = FileManager.default.homeDirectoryForCurrentUser
             let files = ShellHistory.files(home: home)
-            let hits = PasteGuard.scanHistory(home: home)
+            let hits = PasteGuard.scanHistory(home: home, indicators: IndicatorFeed.loadCached())
             print("Checked \(files.count) history files.")
             if hits.isEmpty {
                 print("No download-and-run, hidden base64, quarantine-stripping or password-prompt commands found.")
@@ -54,8 +60,9 @@ struct Guard: ParsableCommand {
                 print("The clipboard has no text.")
                 return
             }
-            let r = PasteGuard.check(text)
+            let r = PasteGuard.check(text, indicators: Guard.indicators(for: text))
             guard r.isDangerous else {
+                r.listedSites.forEach { print("Note: it links to a site on a community bad-site list: \($0.summary)") }
                 print("Clipboard text looks fine (\(text.count) characters).")
                 return
             }
@@ -80,13 +87,16 @@ struct Guard: ParsableCommand {
 
         func run() throws {
             let text = command.first == "--" ? command.dropFirst().joined(separator: " ") : command.joined(separator: " ")
-            let r = PasteGuard.check(text)
+            let r = PasteGuard.check(text, indicators: Guard.indicators(for: text))
             guard r.isDangerous else {
                 if !short { print("Looks fine.") }
                 return
             }
             if short {
-                print("macx: stopped. " + r.patterns.sorted { $0.rawValue < $1.rawValue }.map(\.title).joined(separator: "; ") + ".")
+                let reasons =
+                    r.patterns.sorted { $0.rawValue < $1.rawValue }.map(\.title)
+                    + r.listedSites.filter { $0.severity >= .high }.prefix(1).map { "links to a known bad site (\($0.value))" }
+                print("macx: stopped. " + reasons.joined(separator: "; ") + ".")
                 if let d = r.decoded.first { print("Hidden command: \(d.prefix(160))") }
             } else {
                 print("Dangerous:")
@@ -126,11 +136,11 @@ struct Guard: ParsableCommand {
             }
             let home = FileManager.default.homeDirectoryForCurrentUser
             let history = ShellHistory.files(home: home).flatMap(ShellHistory.read).map(\.command).filter { $0 != text }
-            let inspector = PasteInspector(knownHosts: ScriptInspector.hosts(inHistory: history))
+            let inspector = PasteInspector(knownHosts: ScriptInspector.hosts(inHistory: history), indicators: IndicatorFeed.loadCached())
             let report = inspector.inspect(command: text)
 
             guard !report.runs.isEmpty else {
-                let r = PasteGuard.check(text)
+                let r = PasteGuard.check(text, indicators: Guard.indicators(for: text))
                 if r.isDangerous {
                     print("This doesn't download a script to run, but:")
                     Guard.describe(r).forEach { print("  \($0)") }
@@ -184,6 +194,10 @@ struct Guard: ParsableCommand {
         func printRun(_ r: InspectedRun) {
             print("Download: \(r.run.url)")
             print("  Run by: \(r.run.interpreter ?? "itself") (\(r.run.form.rawValue))")
+            if let hit = r.listed {
+                print("  Not downloaded: it's on the bad-site list (\(hit.summary)). Don't run it.")
+                return
+            }
             if let e = r.error {
                 print("  Couldn't download it: \(e). Without seeing it, don't run it.")
                 return
@@ -197,7 +211,8 @@ struct Guard: ParsableCommand {
             printFindings("Can't tell (not checked, never treated as safe)", i.unknowns)
             if i.behaviours.isEmpty, i.kind == .script { print("  What it does: nothing on the watch list") }
             for n in i.nested {
-                print("  It also downloads: \(n.url.absoluteString)  (\(n.kind.rawValue), \(formatBytes(UInt64(n.bytes))))")
+                let got = n.sha256.isEmpty ? "not downloaded: on the bad-site list" : "\(n.kind.rawValue), \(formatBytes(UInt64(n.bytes)))"
+                print("  It also downloads: \(n.url.absoluteString)  (\(got))")
                 printFindings("    What that does", n.behaviours)
                 printFindings("    Where that's from", n.facts)
             }
