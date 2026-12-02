@@ -164,6 +164,8 @@ public struct WatchRules: Sendable {
     /// background watch passes a source that picks up a newer signed feed without a restart.
     public var feedSource: HashFeedSource
     public var feed: HashFeed? { feedSource.current }
+    /// The bad-site list: a program started to fetch or open a link on it (the background watch re-reads it like the feed).
+    public var indicators: IndicatorFeedSource
     let hashes = ExecHashCache()
 
     var launchDirs: [String] {
@@ -194,11 +196,13 @@ public struct WatchRules: Sendable {
     ]
 
     public init(
-        home: URL, signatures: SignatureChecking = GuardedSignatureChecker(), feed: HashFeed? = nil, feedSource: HashFeedSource? = nil
+        home: URL, signatures: SignatureChecking = GuardedSignatureChecker(), feed: HashFeed? = nil, feedSource: HashFeedSource? = nil,
+        indicators: IndicatorFeedSource = IndicatorFeedSource(fixed: nil)
     ) {
         self.home = home
         self.signatures = signatures
         self.feedSource = feedSource ?? HashFeedSource(fixed: feed)
+        self.indicators = indicators
     }
 
     public func evaluate(_ e: ESEvent) -> [WatchAlert] {
@@ -225,6 +229,12 @@ public struct WatchRules: Sendable {
                 var detail = String(command.prefix(300))
                 if !result.decoded.isEmpty { detail += "\n  decodes to: " + result.decoded.joined(separator: "\n  decodes to: ") }
                 add(p.rawValue, p.severity, p.title, detail)
+            }
+            // Only programs that fetch or open links count: a link in `git commit -m` or `macx check` is just text.
+            if Self.interpreters.contains(tool) || Self.linkOpeners.contains(tool), let hit = indicators.current?.hits(inText: code).first {
+                add(
+                    "known-bad-site", hit.severity, "A program started to fetch or open a known bad site",
+                    hit.summary + "\n  " + command.prefix(300))
             }
             if let feed, let t = e.target, !t.isPlatform, let hash = hashes.hash(t.path), let name = try? feed.lookup(sha256: hash) {
                 add("known-malware", .critical, "A known malware program started", "\(name)\n  SHA-256 \(hash)\n  \(t.path)")
@@ -308,9 +318,13 @@ public struct WatchRules: Sendable {
     }
 
     /// Programs whose own arguments are the attack (no shell involved): which patterns to look for in them.
+    /// Programs that download or open whatever link they're given.
+    static let linkOpeners: Set<String> = ["curl", "wget", "nscurl", "open"]
+
     static let toolPatterns: [String: Set<CommandPattern>] = {
         var t: [String: Set<CommandPattern>] = [
             "dscl": [.passwordCheck], "xattr": [.quarantineStrip], "security": [.keychainRead], "launchctl": [.launchctlSubmit],
+            "open": [.opensScriptEditor],
         ]
         for tool in CommandPatterns.fileTools.split(separator: "|") { t[String(tool)] = [.keychainRead, .browserDataRead] }
         return t

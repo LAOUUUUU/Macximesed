@@ -54,7 +54,7 @@ struct Watch: ParsableCommand {
         let feedSource = HashFeedSource(file: user.home.appendingPathComponent("Library/Application Support/Macximesed/hashfeed.json"))
         let badSites = IndicatorFeedSource(
             file: user.home.appendingPathComponent("Library/Application Support/Macximesed/\(IndicatorFeed.cacheName)"))
-        let rules = WatchRules(home: user.home, feedSource: feedSource)
+        let rules = WatchRules(home: user.home, feedSource: feedSource, indicators: badSites)
         let log = AlertLog(
             home: user.home, uid: user.uid, gid: user.gid,
             file: self.log.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) })
