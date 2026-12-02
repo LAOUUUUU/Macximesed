@@ -131,6 +131,7 @@ struct Watch: ParsableCommand {
             timer.schedule(deadline: .now() + 30, repeating: 30)
             var ticks = 0
             let heat = HeatHistory.Recorder()
+            let energy = EnergyLedger.Recorder()
             timer.setEventHandler {
                 // Every 5 minutes, give memory freed after a burst of events back to macOS, so the watch stays small
                 // while nothing is happening.
@@ -140,6 +141,8 @@ struct Watch: ParsableCommand {
                 if ticks == 1 || ticks % 10 == 0 { try? SelfFootprint.current()?.write() }
                 // What heated the Mac in the last hour, a minute at a time (round 4 item 6).
                 if ticks % 2 == 0 { heat.tick() }
+                // Energy per app, every 5 minutes (experimental, round 4 item 8; `macx top --energy`).
+                if ticks % 10 == 5 { energy.tick() }
                 // The signed-in user's login items, for Starts at login (only root can list them; round 4 item 4).
                 // On another queue: sfltool can take up to 8 s, and this queue also handles SIGTERM.
                 if ticks % 120 == 2, let user = WatchUser.resolve() {

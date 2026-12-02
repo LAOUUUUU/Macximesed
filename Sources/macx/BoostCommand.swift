@@ -14,9 +14,14 @@ struct Top: ParsableCommand {
     @Flag(help: "Print once and stop.") var once = false
     @Option(help: "Seconds between refreshes.") var interval: Double = 1
     @Option(name: .shortAndLong, help: "How many processes to show.") var count: Int = 12
+    @Flag(help: "Experimental: each app's share of the energy macOS bills to processes (not watts).") var energy = false
 
     func run() throws {
         setvbuf(stdout, nil, _IOLBF, 0)
+        if energy {
+            Self.showEnergy(count: count)
+            return
+        }
         guard interval >= 0.5 else { throw UserError("--interval must be at least 0.5.") }
         var timeline = HeatTimeline()
         var before = CPUSampler.snapshot()
@@ -35,6 +40,25 @@ struct Top: ParsableCommand {
             if !once { print("\u{1B}[H\u{1B}[2J", terminator: "") }
             Self.render(uses: uses, level: level, pressure: pressure, timeline: timeline, count: count)
         } while !once
+    }
+
+    /// The background watch's last 24 hours if it keeps them, else 10 seconds of your own processes.
+    static func showEnergy(count: Int) {
+        var ledger = EnergyLedger.read() ?? EnergyLedger()
+        var span = "the last \(ledger.hours.count) hour\(ledger.hours.count == 1 ? "" : "s") (from the background watch)"
+        if ledger.shares().isEmpty {
+            print("The background watch hasn't recorded energy yet; measuring your own apps for 10 seconds…")
+            let before = EnergySampler.snapshot()
+            Thread.sleep(forTimeInterval: 10)
+            ledger = EnergyLedger()
+            ledger.add(before: before, after: EnergySampler.snapshot(), at: Date())
+            span = "the last 10 seconds (your own apps only)"
+        }
+        print("Share of the energy macOS billed to apps over \(span). Experimental: Apple doesn't document the unit,")
+        print("so these are shares, not watts. Compare with Activity Monitor > Energy.\n")
+        for (name, share) in ledger.shares(top: count) {
+            print("  \(String(format: "%5.1f%%", share * 100))  \(name)")
+        }
     }
 
     static func render(uses: [CPUUse], level: ThermalLevel, pressure: ThermalPressure?, timeline: HeatTimeline, count: Int) {
