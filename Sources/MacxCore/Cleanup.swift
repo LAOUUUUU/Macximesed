@@ -174,3 +174,48 @@ public enum DeveloperStorage {
         return out.sorted { $0.bytes > $1.bytes }
     }
 }
+
+/// Round 4 item 7 (Lao's pick, 2026-12-02: clean + purge): a per-user launch agent runs the Safe clean every week, and
+/// what a weekly clean moved to the undo folder more than 14 days ago is then deleted for good. Cleans you start
+/// yourself are never purged by it. Off until you switch it on.
+public enum ScheduledClean {
+    public static let label = "dev.macximesed.clean"
+    /// Batches it makes say so, so the purge can tell them from yours.
+    public static let reasonPrefix = "scheduled clean: "
+    public static let purgeAfter: TimeInterval = 14 * 86_400
+
+    public static func plistURL(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
+    }
+
+    public static func isOn(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        FileManager.default.fileExists(atPath: plistURL(home: home).path)
+    }
+
+    /// Sundays at 03:30; launchd runs a missed time at the next wake. Background priority, low-priority disk use,
+    /// never at login.
+    public static func plist(executable: String, home: URL) -> [String: Any] {
+        let log = home.appendingPathComponent("Library/Logs/Macximesed/scheduled-clean.log").path
+        return [
+            "Label": label,
+            "ProgramArguments": [executable, "clean", "--scheduled"],
+            "StartCalendarInterval": ["Weekday": 0, "Hour": 3, "Minute": 30],
+            "ProcessType": "Background",
+            "LowPriorityIO": true,
+            "Nice": 10,
+            "StandardOutPath": log,
+            "StandardErrorPath": log,
+        ]
+    }
+
+    /// Moves what the Safe tier picks by itself (known owners, nothing in use), then purges the weekly batches older
+    /// than 14 days.
+    public static func run(_ items: [CleanupItem], store: UndoStore) throws -> (moved: UndoBatch?, purged: [UndoBatch]) {
+        let chosen = CleanupCatalog.select(items, only: [], includeInUse: false, includeUnknown: false)
+        let moved =
+            chosen.isEmpty
+            ? nil : try store.stash(chosen.flatMap(\.paths), reason: reasonPrefix + chosen.map(\.id).joined(separator: ", "))
+        let purged = try store.purge(olderThan: purgeAfter) { $0.reason.hasPrefix(reasonPrefix) }
+        return (moved, purged)
+    }
+}

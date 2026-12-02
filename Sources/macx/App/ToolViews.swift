@@ -590,6 +590,8 @@ struct CleanView: View {
     @State private var note: String?
     @State private var held = UndoUsage(batches: 0, bytes: 0)
     @State private var developer: [DeveloperStorage.Entry] = []
+    @State private var weekly = ScheduledClean.isOn()
+    @State private var switching = false
 
     var total: UInt64 { (model.cleanItems ?? []).filter { model.cleanChosen.contains($0.id) }.reduce(0) { $0 + $1.bytes } }
 
@@ -618,6 +620,7 @@ struct CleanView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { i, item in row(item).reveal(i) }
+                        weeklyClean
                         if !developer.isEmpty { developerStorage }
                     }
                     .padding(.horizontal, 48).padding(.bottom, 32)
@@ -666,6 +669,40 @@ struct CleanView: View {
             .background(alignment: .bottom) { Hairline() }
         }
         .zIndex(1)
+    }
+
+    /// Round 4 item 7: `macx clean --schedule on|off`.
+    var weeklyClean: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text("Clean every week").font(Fonts.sans(13.5))
+                    InfoButton(
+                        text:
+                            "Every Sunday at 03:30 (or when the Mac next wakes), the clean above runs by itself with what it picks on its own: known owners, nothing in use. What a weekly clean moved to the undo folder more than 14 days ago is then deleted for good, so the space really comes back. Cleans you start yourself are never deleted by it. Switching it on adds a launch agent, which the background watch notes once as a new launch item.",
+                        about: "Clean every week")
+                }
+                Text("Moves to the undo folder weekly; what it moved is deleted for good after 14 days.").font(Fonts.sans(12))
+                    .foregroundStyle(Ink.grey)
+            }
+            Spacer()
+            TwoState(label: "Clean every week", isOn: weekly) { on in setWeekly(on) }.disabled(switching)
+        }
+        .padding(.vertical, 12)
+        .padding(.top, 16)
+        .background(alignment: .bottom) { Hairline() }
+    }
+
+    func setWeekly(_ on: Bool) {
+        switching = true
+        let job = model.begin(on ? "Switching the weekly clean on" : "Switching the weekly clean off")
+        Task {
+            let (code, out) = await AppModel.runMacx(["clean", "--schedule", on ? "on" : "off"])
+            switching = false
+            weekly = ScheduledClean.isOn()
+            model.end(job, code == 0 ? "Weekly clean: \(weekly ? "on" : "off")" : "The weekly clean didn't switch")
+            if code != 0 { note = out.split(separator: "\n").last.map(String.init) }
+        }
     }
 
     /// Report only: folders whose tools' own way out deletes for good, so macx shows them and doesn't move them.

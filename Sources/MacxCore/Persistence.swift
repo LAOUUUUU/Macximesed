@@ -554,6 +554,10 @@ public enum PersistenceRules {
                 add("macximesed-background-watch", .info, "Macximesed's own background watch (macx daemon)")
                 continue
             }
+            if item.kind == .userLaunchAgent, item.label == ScheduledClean.label, let own = ownProgram, item.program == own {
+                add("macximesed-scheduled-clean", .info, "Macximesed's own weekly clean (macx clean --schedule)")
+                continue
+            }
             switch item.kind {
             case .hiddenFolder:
                 let name = (item.path as NSString).lastPathComponent

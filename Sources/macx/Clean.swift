@@ -47,7 +47,27 @@ struct Clean: ParsableCommand {
     @Flag(name: [.short, .long], help: "Don't ask before moving.")
     var yes = false
 
+    @Option(
+        name: .long,
+        help:
+            "Weekly clean: on, off or status. On, the Safe clean runs every Sunday at 03:30 (or at the next wake), and what a weekly clean moved more than 14 days ago is deleted for good. Your own cleans are never deleted by it."
+    )
+    var schedule: String?
+
+    /// What the weekly launch agent runs.
+    @Flag(name: .long, help: .hidden) var scheduled = false
+
     func run() throws {
+        if let schedule { return try Self.setSchedule(schedule) }
+        if scheduled {
+            let all = CleanupCatalog.safe(.current(runningBundleIDs: runningBundleIDs()))
+            let r = try ScheduledClean.run(all, store: UndoStore())
+            print(
+                "\(ISO8601DateFormatter().string(from: Date())) weekly clean: moved \(r.moved?.items.count ?? 0) paths "
+                    + "(\(formatBytes(r.moved?.totalBytes ?? 0))) to the undo folder; deleted \(r.purged.count) weekly batches older than 14 days."
+            )
+            return
+        }
         guard tier == .safe else {
             throw UserError("The \(tier.rawValue) tier isn't built yet. See STATUS.md.")
         }
@@ -92,6 +112,41 @@ struct Clean: ParsableCommand {
             print("Could not move \(batch.failed.count) paths (in use or no permission); they were left alone.")
         }
         print("The space comes back once it's deleted for good: macx undo empty (everything) or macx undo purge (older than 7 days).")
+    }
+}
+
+extension Clean {
+    /// Writes or removes ~/Library/LaunchAgents/dev.macximesed.clean.plist and loads or unloads it.
+    static func setSchedule(_ what: String) throws {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let file = ScheduledClean.plistURL(home: home)
+        let domain = "gui/\(getuid())"
+        switch what {
+        case "status":
+            print(ScheduledClean.isOn(home: home) ? "Weekly clean: on (Sundays 03:30, or at the next wake)." : "Weekly clean: off.")
+        case "on":
+            guard geteuid() != 0 else { throw UserError("Run it without sudo: the weekly clean cleans your own caches.") }
+            guard let exe = Responsibility.executablePath, exe.contains(".app/Contents/MacOS/") else {
+                throw UserError("Only the installed Macximesed.app can schedule itself (scripts/install.sh), not a development build.")
+            }
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(
+                at: home.appendingPathComponent("Library/Logs/Macximesed"), withIntermediateDirectories: true)
+            let data = try PropertyListSerialization.data(
+                fromPropertyList: ScheduledClean.plist(executable: exe, home: home), format: .xml, options: 0)
+            try data.write(to: file, options: .atomic)
+            _ = try? ProcessRunner(timeout: 10).run("/bin/launchctl", ["bootout", "\(domain)/\(ScheduledClean.label)"])
+            _ = try ProcessRunner(timeout: 10).run("/bin/launchctl", ["bootstrap", domain, file.path])
+            print("Weekly clean: on. Every Sunday at 03:30 (or when the Mac next wakes) the Safe clean moves what it picks to the undo")
+            print("folder, and what a weekly clean moved more than 14 days ago is deleted for good. Your own cleans are never deleted.")
+            print("Its log: ~/Library/Logs/Macximesed/scheduled-clean.log   Off: macx clean --schedule off")
+        case "off":
+            _ = try? ProcessRunner(timeout: 10).run("/bin/launchctl", ["bootout", "\(domain)/\(ScheduledClean.label)"])
+            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+            print("Weekly clean: off.")
+        default:
+            throw UserError("--schedule takes on, off or status.")
+        }
     }
 }
 

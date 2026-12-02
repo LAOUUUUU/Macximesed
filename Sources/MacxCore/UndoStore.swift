@@ -124,9 +124,10 @@ public struct UndoStore: Sendable {
 
     /// Permanently deletes batches older than `age` seconds. This is the only place anything is really deleted.
     @discardableResult
-    public func purge(olderThan age: TimeInterval) throws -> [UndoBatch] {
+    /// - matching: only batches this says yes to (the weekly clean purges only its own).
+    public func purge(olderThan age: TimeInterval, matching: (UndoBatch) -> Bool = { _ in true }) throws -> [UndoBatch] {
         let cutoff = now().addingTimeInterval(-age)
-        let old = try batches().filter { $0.createdAt < cutoff }
+        let old = try batches().filter { $0.createdAt < cutoff && matching($0) }
         for batch in old { try Self.removeTree(root.appendingPathComponent(batch.id, isDirectory: true)) }
         return old
     }
