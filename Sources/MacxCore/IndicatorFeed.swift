@@ -113,6 +113,26 @@ public struct IndicatorFeed: SignedFeed {
         return Hit(value: a, kind: .ip, label: labels[i])
     }
 
+    /// Every listed site linked anywhere in a piece of text (a script, a paste, a command), each once, worst first.
+    public func hits(inText text: String) -> [Hit] {
+        guard text.contains("://") else { return [] }
+        var out: [Hit] = []
+        for link in Self.links(in: text) {
+            if let h = match(url: link), !out.contains(h) { out.append(h) }
+        }
+        return out.sorted { $0.severity > $1.severity }
+    }
+
+    static let linkPattern = try? NSRegularExpression(pattern: #"(?:https?|ftp)://[^\s"'<>(){}\[\]\\|^`]+"#, options: [.caseInsensitive])
+
+    /// Links written out in text, without trailing punctuation.
+    static func links(in text: String) -> [String] {
+        guard let re = linkPattern else { return [] }
+        return re.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { m in
+            Range(m.range, in: text).map { String(text[$0]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?")) }
+        }
+    }
+
     // MARK: Normal forms (the build script writes the same)
 
     static func normalHost(_ s: String) -> String? {

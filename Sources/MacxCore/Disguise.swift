@@ -117,6 +117,8 @@ extension FileChecker {
                 add("link-file-to-local", .high, "A bookmark file that opens a file on this Mac, not a web page", link)
             } else if scheme == "applescript", kind != .text {  // an XML plist is read as text, which finds the link already
                 add("opens-script-editor", .high, "Opens Script Editor with a script already typed in", String(link.prefix(300)))
+            } else if kind != .text {
+                out += linkFindings(link)
             }
         }
 

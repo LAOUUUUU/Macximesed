@@ -52,6 +52,8 @@ struct Watch: ParsableCommand {
         // Only a feed the saved signed channel vouches for: the folder is the user's, and this may run as root. It's
         // looked at again every minute, so a newer feed is used without restarting the watch.
         let feedSource = HashFeedSource(file: user.home.appendingPathComponent("Library/Application Support/Macximesed/hashfeed.json"))
+        let badSites = IndicatorFeedSource(
+            file: user.home.appendingPathComponent("Library/Application Support/Macximesed/\(IndicatorFeed.cacheName)"))
         let rules = WatchRules(home: user.home, feedSource: feedSource)
         let log = AlertLog(
             home: user.home, uid: user.uid, gid: user.gid,
@@ -189,7 +191,8 @@ struct Watch: ParsableCommand {
         let notify: @Sendable (WatchAlert) -> Void = { screen.send($0) }
         let downloadsDir = user.home.appendingPathComponent("Downloads").path
         let downloads = DownloadChecker(
-            home: user.home, owner: (user.uid, user.gid), feed: feedSource, minimum: minimum, log: log, notify: notify)
+            home: user.home, owner: (user.uid, user.gid), feed: feedSource, indicators: badSites, minimum: minimum, log: log,
+            notify: notify)
         if background {
             try? DaemonStatus(state: .starting, message: "Starting eslogger.").write()
             // macx crashes as root land in the computer's crash folder, which only admins can read. Leave short,
@@ -208,12 +211,10 @@ struct Watch: ParsableCommand {
             "starting eslogger (background \(background), freeze \(suspend), downloads \(!noDownloads), showing \(minSeverity)+)")
 
         // Network: follow each process behind a high or critical alert, and what it starts, for 5 minutes.
-        let net = NetFollower(intervalMS: netInterval) { e in
-            let c = e.connection
-            let a = WatchAlert(
-                rule: "network", severity: .high, title: "A flagged program connected out",
-                detail: "\(c.proto.rawValue) \(c.endpoint)\(c.state.map { " (\($0))" } ?? "")\n  watched because of [\(e.reason)]",
-                pid: e.pid, processPath: e.path)
+        // A followed process talking to an address on the bad-site list gets its own, stronger alert.
+        let lookUp: (String) -> IndicatorFeed.Hit? = { badSites.current?.match(ip: $0) }
+        let net = NetFollower(intervalMS: netInterval, lookup: lookUp) { e in
+            let a = e.alert
             log.append(a)
             if a.severity >= minimum { Self.printAlert(a) }
             notify(a)
@@ -388,17 +389,19 @@ final class DownloadChecker: @unchecked Sendable {
     let home: URL
     let owner: (uid: uid_t, gid: gid_t)
     let feed: HashFeedSource
+    let indicators: IndicatorFeedSource
     let minimum: Severity
     let log: AlertLog
     let notify: @Sendable (WatchAlert) -> Void
 
     init(
-        home: URL, owner: (uid: uid_t, gid: gid_t), feed: HashFeedSource, minimum: Severity, log: AlertLog,
-        notify: @escaping @Sendable (WatchAlert) -> Void
+        home: URL, owner: (uid: uid_t, gid: gid_t), feed: HashFeedSource, indicators: IndicatorFeedSource, minimum: Severity,
+        log: AlertLog, notify: @escaping @Sendable (WatchAlert) -> Void
     ) {
         self.home = home
         self.owner = owner
         self.feed = feed
+        self.indicators = indicators
         self.minimum = minimum
         self.log = log
         self.notify = notify
@@ -408,7 +411,7 @@ final class DownloadChecker: @unchecked Sendable {
         queue.async { [self] in
             DownloadWatch.waitUntilSettled(file)
             guard FileManager.default.fileExists(atPath: file.path) else { return }
-            let checker = FileChecker(signatures: GuardedSignatureChecker(), lookup: feed.current)
+            let checker = FileChecker(signatures: GuardedSignatureChecker(), lookup: feed.current, indicators: indicators.current)
             Log.debug("downloads", "finished download: \(file.path)")
             let report: FileReport
             do { report = try checker.check(file) } catch {
@@ -456,11 +459,12 @@ final class AlertHandler: @unchecked Sendable {
 /// Runs a NetTracker on its own queue, so the eslogger loop never waits on it.
 final class NetFollower: @unchecked Sendable {
     let queue = DispatchQueue(label: "macx.net")
-    var tracker = NetTracker()
+    var tracker: NetTracker
     let timer: DispatchSourceTimer
 
-    init?(intervalMS: Int, report: @escaping @Sendable (NetEvent) -> Void) {
+    init?(intervalMS: Int, lookup: @escaping (String) -> IndicatorFeed.Hit?, report: @escaping @Sendable (NetEvent) -> Void) {
         guard intervalMS > 0 else { return nil }
+        tracker = NetTracker(lookup: lookup)
         timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: .milliseconds(intervalMS), leeway: .milliseconds(10))
         timer.setEventHandler { [unowned self] in

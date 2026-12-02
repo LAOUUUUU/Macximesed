@@ -555,7 +555,8 @@ struct CheckView: View {
         }
         let job = model.begin("Checking a file", url.path)
         Task.detached(priority: .userInitiated) {
-            let checker = FileChecker(signatures: GuardedSignatureChecker(), lookup: HashFeed.loadCached())
+            let checker = FileChecker(
+                signatures: GuardedSignatureChecker(), lookup: HashFeed.loadCached(), indicators: IndicatorFeed.loadCached())
             let result = Result { try checker.check(url) }
             await MainActor.run {
                 if case .success(let r) = result {

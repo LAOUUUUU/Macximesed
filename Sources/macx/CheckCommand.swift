@@ -31,7 +31,7 @@ struct Check: ParsableCommand {
             }
             lookup = MalwareBazaarLookup(authKey: key)
         }
-        let checker = FileChecker(signatures: GuardedSignatureChecker(), lookup: lookup)
+        let checker = FileChecker(signatures: GuardedSignatureChecker(), lookup: lookup, indicators: IndicatorFeed.loadCached())
         var worst = Verdict.ok
         for (i, path) in paths.enumerated() {
             if i > 0 { print("") }

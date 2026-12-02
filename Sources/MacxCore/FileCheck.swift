@@ -278,15 +278,18 @@ public struct FileChecker: Sendable {
     var signatures: SignatureChecking
     var mounter: DiskImageMounting
     var lookup: HashLookup?
+    /// The bad-site list: where the file came from and the links inside it are looked up here, offline.
+    var indicators: IndicatorFeed?
 
     public init(
         gatekeeper: GatekeeperAssessing = SpctlAssessor(), signatures: SignatureChecking = CodeSignatureChecker(),
-        mounter: DiskImageMounting = SystemDiskImageMounter(), lookup: HashLookup? = nil
+        mounter: DiskImageMounting = SystemDiskImageMounter(), lookup: HashLookup? = nil, indicators: IndicatorFeed? = nil
     ) {
         self.gatekeeper = gatekeeper
         self.signatures = signatures
         self.mounter = mounter
         self.lookup = lookup
+        self.indicators = indicators
     }
 
     public func check(_ url: URL) throws -> FileReport {
@@ -395,6 +398,11 @@ public struct FileChecker: Sendable {
                 [.app, .package, .diskImage, .machO, .script, .appleScript].contains(kind)
                 || FileExtensions.runnable.contains(url.pathExtension.lowercased())
             r.findings += origin.findings(runnable: runnable)
+            if let hit = [origin.link, origin.page].compactMap({ $0 }).compactMap({ indicators?.match(url: $0) })
+                .max(by: { $0.severity < $1.severity })
+            {
+                add("from-known-bad-site", hit.severity, "Downloaded from a known bad site", hit.summary)
+            }
         }
         if !r.installs.isEmpty {
             add(
@@ -435,7 +443,18 @@ public struct FileChecker: Sendable {
                 out.append(CheckFinding(rule: p.rawValue, severity: severity, title: p.title, detail: detail))
             }
         }
-        return out
+        return out + linkFindings(text)
+    }
+
+    /// Links in the text to a site on the bad-site list: one finding, as serious as the worst listing.
+    func linkFindings(_ text: String) -> [CheckFinding] {
+        let hits = indicators?.hits(inText: text) ?? []
+        guard let worst = hits.first else { return [] }
+        return [
+            CheckFinding(
+                rule: "links-to-known-bad-site", severity: worst.severity, title: "Links to a known bad site",
+                detail: hits.prefix(3).map(\.summary).joined(separator: "\n"))
+        ]
     }
 
     func mainExecutable(of app: URL) -> URL? {

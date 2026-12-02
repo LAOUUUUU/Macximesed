@@ -233,7 +233,9 @@ public enum ScriptInspector {
         (try? NSRegularExpression(pattern: r.pattern)).map { (r.id, r.severity, r.title, $0) }
     }
 
-    public static func inspect(_ data: Data, url: URL, finalURL: URL, knownHosts: Set<String>) -> Inspection {
+    public static func inspect(
+        _ data: Data, url: URL, finalURL: URL, knownHosts: Set<String>, indicators: IndicatorFeed? = nil, hops: [URL] = []
+    ) -> Inspection {
         let kind = classify(data)
         var behaviours: [CheckFinding] = []
         var facts: [CheckFinding] = []
@@ -331,6 +333,19 @@ public enum ScriptInspector {
         }
         if let a = url.host, let b = finalURL.host, a.lowercased() != b.lowercased() {
             facts.append(CheckFinding(rule: "redirected", severity: .low, title: "Redirects to another site", detail: "\(a) → \(b)"))
+        }
+        // The link, every redirect on the way and where it ended up, against the bad-site list.
+        let chain = [url] + hops + [finalURL]
+        if let hit = chain.compactMap({ indicators?.match(url: $0.absoluteString) }).max(by: { $0.severity < $1.severity }) {
+            facts.append(
+                CheckFinding(
+                    rule: "known-bad-site", severity: hit.severity, title: "Comes from a known bad site",
+                    detail: hit.summary + (hops.isEmpty ? "" : "\n  via " + hops.compactMap(\.host).joined(separator: " → "))))
+        }
+        if kind == .script, let hit = indicators?.hits(inText: String(decoding: data, as: UTF8.self)).first {
+            behaviours.append(
+                CheckFinding(
+                    rule: "links-to-known-bad-site", severity: hit.severity, title: "Links to a known bad site", detail: hit.summary))
         }
         if let host = finalURL.host?.lowercased(), !knownHosts.contains(host) {
             facts.append(
@@ -450,11 +465,14 @@ public struct FetchResult: Sendable {
     public var finalURL: URL
     public var status: Int
     public var data: Data
+    /// Where it was sent on the way, in order, not counting the first link or the final one.
+    public var redirects: [URL]
 
-    public init(finalURL: URL, status: Int, data: Data) {
+    public init(finalURL: URL, status: Int, data: Data, redirects: [URL] = []) {
         self.finalURL = finalURL
         self.status = status
         self.data = data
+        self.redirects = redirects
     }
 }
 
@@ -498,7 +516,8 @@ public struct URLSessionFetcher: ScriptFetching {
         config.httpCookieAcceptPolicy = .never
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 20
-        let session = URLSession(configuration: config)
+        let hops = RedirectRecorder()
+        let session = URLSession(configuration: config, delegate: hops, delegateQueue: nil)
         var req = URLRequest(url: url)
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("*/*", forHTTPHeaderField: "Accept")
@@ -519,7 +538,31 @@ public struct URLSessionFetcher: ScriptFetching {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw FetchError.status(status) }
         guard data.count <= maxBytes else { throw FetchError.tooBig(maxBytes) }
-        return FetchResult(finalURL: response.url ?? url, status: status, data: data)
+        let final = response.url ?? url
+        return FetchResult(finalURL: final, status: status, data: data, redirects: hops.urls.filter { $0 != final })
+    }
+}
+
+/// Notes each redirect URLSession follows, so every site on the way can be checked, not only the first and the last.
+final class RedirectRecorder: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [URL] = []
+    var urls: [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return seen
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        if let u = request.url {
+            lock.lock()
+            seen.append(u)
+            lock.unlock()
+        }
+        completionHandler(request)
     }
 }
 
@@ -527,6 +570,8 @@ public struct URLSessionFetcher: ScriptFetching {
 
 public struct InspectedRun: Sendable {
     public var run: DownloadRun
+    /// The link is on the bad-site list, so it wasn't downloaded at all.
+    public var listed: IndicatorFeed.Hit?
     public var inspection: Inspection?
     /// The exact bytes that were inspected. Running this (not the link again) means the server can't swap it.
     public var savedCopy: URL?
@@ -544,7 +589,17 @@ public struct PasteReport: Sendable {
         var out = guardResult.patterns.filter { $0 != .downloadToShell }.map {
             CheckFinding(rule: $0.rawValue, severity: $0.severity, title: $0.title)
         }
+        for hit in guardResult.listedSites where !runs.contains(where: { $0.listed == hit }) {
+            out.append(
+                CheckFinding(rule: "known-bad-site", severity: hit.severity, title: "Links to a known bad site", detail: hit.summary))
+        }
         for r in runs {
+            if let hit = r.listed {
+                out.append(
+                    CheckFinding(
+                        rule: "known-bad-site", severity: hit.severity, title: "Comes from a known bad site, so it wasn't downloaded",
+                        detail: hit.summary))
+            }
             if let e = r.error {
                 out.append(
                     CheckFinding(
@@ -572,11 +627,17 @@ public struct PasteInspector: Sendable {
     var fetcher: ScriptFetching
     var saveDir: URL
     var knownHosts: Set<String>
+    /// The bad-site list. A link on it (listed by a report or a tracker) is never fetched: there's no reason to touch it.
+    var indicators: IndicatorFeed?
 
-    public init(fetcher: ScriptFetching = URLSessionFetcher(), saveDir: URL = PasteInspector.defaultSaveDir, knownHosts: Set<String>) {
+    public init(
+        fetcher: ScriptFetching = URLSessionFetcher(), saveDir: URL = PasteInspector.defaultSaveDir, knownHosts: Set<String>,
+        indicators: IndicatorFeed? = nil
+    ) {
         self.fetcher = fetcher
         self.saveDir = saveDir
         self.knownHosts = knownHosts
+        self.indicators = indicators
     }
 
     public static var defaultSaveDir: URL {
@@ -584,15 +645,30 @@ public struct PasteInspector: Sendable {
     }
 
     public func inspect(command: String) -> PasteReport {
-        let result = PasteGuard.check(command)
+        let result = PasteGuard.check(command, indicators: indicators)
         let runs = DownloadRuns.find(in: command).map { run -> InspectedRun in
             guard let url = URL(string: run.url) else { return InspectedRun(run: run, error: "not a valid link") }
+            if let hit = indicators?.match(url: run.url), hit.severity >= .high { return InspectedRun(run: run, listed: hit) }
             do {
                 let fetched = try fetcher.fetch(url)
-                var inspection = ScriptInspector.inspect(fetched.data, url: url, finalURL: fetched.finalURL, knownHosts: knownHosts)
+                var inspection = ScriptInspector.inspect(
+                    fetched.data, url: url, finalURL: fetched.finalURL, knownHosts: knownHosts, indicators: indicators,
+                    hops: fetched.redirects)
                 inspection.nested = inspection.nestedDownloads.prefix(5).compactMap { nestedRun in
-                    guard let u = URL(string: nestedRun.url), let f = try? fetcher.fetch(u) else { return nil }
-                    return ScriptInspector.inspect(f.data, url: u, finalURL: f.finalURL, knownHosts: knownHosts)
+                    guard let u = URL(string: nestedRun.url) else { return nil }
+                    if let hit = indicators?.match(url: nestedRun.url), hit.severity >= .high {
+                        // Listed: not fetched, but it counts against the script that would download it.
+                        return Inspection(
+                            url: u, finalURL: u, kind: .empty, bytes: 0, sha256: "", behaviours: [],
+                            facts: [
+                                CheckFinding(
+                                    rule: "known-bad-site", severity: hit.severity, title: "Downloads from a known bad site",
+                                    detail: hit.summary)
+                            ], nestedDownloads: [])
+                    }
+                    guard let f = try? fetcher.fetch(u) else { return nil }
+                    return ScriptInspector.inspect(
+                        f.data, url: u, finalURL: f.finalURL, knownHosts: knownHosts, indicators: indicators, hops: f.redirects)
                 }
                 let saved = try? save(fetched.data, sha: inspection.sha256, name: url.lastPathComponent)
                 return InspectedRun(run: run, inspection: inspection, savedCopy: saved)

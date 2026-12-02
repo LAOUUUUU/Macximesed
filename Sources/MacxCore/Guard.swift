@@ -139,7 +139,11 @@ public struct GuardResult: Sendable, Equatable {
     public var downloads: [DownloadRun] = []
     /// Parts whose effect can't be worked out, such as `eval "$x"` with x unknown.
     public var unknowns: Set<String> = []
-    public var isDangerous: Bool { !patterns.isEmpty || !downloads.isEmpty || !unknowns.isEmpty }
+    /// Links in it to sites on the bad-site list, worst first. A community listing alone is shown but doesn't stop it.
+    public var listedSites: [IndicatorFeed.Hit] = []
+    public var isDangerous: Bool {
+        !patterns.isEmpty || !downloads.isEmpty || !unknowns.isEmpty || listedSites.contains { $0.severity >= .high }
+    }
     public var needsInspection: Bool { !downloads.isEmpty }
 }
 
@@ -151,7 +155,7 @@ public struct HistoryHit: Sendable, Equatable {
 public enum PasteGuard {
     /// Checks a command (typed, pasted or from history). Base64 payloads are decoded and checked as well,
     /// so a disguised `curl | sh` is caught even when the outer command only says `base64 -D | zsh`.
-    public static func check(_ text: String) -> GuardResult {
+    public static func check(_ text: String, indicators: IndicatorFeed? = nil) -> GuardResult {
         // Check the text as typed and with simple disguises undone (c""url, $'\x63url', a=cu;$a...).
         let normalized = ShellNormalizer.normalize(text)
         var patterns = CommandPatterns.match(text).union(CommandPatterns.match(normalized))
@@ -167,13 +171,21 @@ public enum PasteGuard {
         if normalized.range(of: ScriptInspector.evalOfVariable, options: .regularExpression) != nil {
             unknowns.insert("runs-unresolved-code")
         }
-        return GuardResult(patterns: patterns, decoded: decoded, downloads: downloads, unknowns: unknowns)
+        var listed: [IndicatorFeed.Hit] = []
+        if let indicators {
+            for t in [text, normalized] + decoded { listed += indicators.hits(inText: t).filter { !listed.contains($0) } }
+        }
+        return GuardResult(
+            patterns: patterns, decoded: decoded, downloads: downloads, unknowns: unknowns,
+            listedSites: listed.sorted { $0.severity > $1.severity })
     }
 
-    public static func scanHistory(home: URL, environment: [String: String] = ProcessInfo.processInfo.environment) -> [HistoryHit] {
+    public static func scanHistory(
+        home: URL, environment: [String: String] = ProcessInfo.processInfo.environment, indicators: IndicatorFeed? = nil
+    ) -> [HistoryHit] {
         ShellHistory.files(home: home, environment: environment).flatMap { file in
             ShellHistory.read(file).compactMap { entry in
-                let r = check(entry.command)
+                let r = check(entry.command, indicators: indicators)
                 return r.isDangerous ? HistoryHit(entry: entry, result: r) : nil
             }
         }
