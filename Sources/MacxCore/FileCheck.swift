@@ -256,6 +256,8 @@ public struct FileReport: Sendable {
     public var signature: SignatureInfo?
     public var gatekeeper: GatekeeperResult?
     public var quarantine: QuarantineInfo?
+    /// Where it was downloaded from (the browser's WhereFroms), for the file you checked.
+    public var origin: DownloadOrigin?
     public var sha256: String?
     public var findings: [CheckFinding] = []
     public var installs: [InstallItem] = []
@@ -295,6 +297,7 @@ public struct FileChecker: Sendable {
     func check(_ url: URL, depth: Int) -> FileReport {
         let kind = FileKind.of(url)
         var r = FileReport(path: url, kind: kind, quarantine: QuarantineInfo.read(url.path))
+        if depth == 0 { r.origin = DownloadOrigin.read(url.path) }
         func add(_ rule: String, _ severity: Severity, _ title: String, _ detail: String? = nil) {
             r.findings.append(CheckFinding(rule: rule, severity: severity, title: title, detail: detail))
         }
@@ -386,6 +389,12 @@ public struct FileChecker: Sendable {
             } else if !g.isNotarized, !g.isApple, kind == .app {
                 add("not-notarized", .medium, "Signed but not notarized by Apple", g.source)
             }
+        }
+        if let origin = r.origin {
+            let runnable =
+                [.app, .package, .diskImage, .machO, .script, .appleScript].contains(kind)
+                || FileExtensions.runnable.contains(url.pathExtension.lowercased())
+            r.findings += origin.findings(runnable: runnable)
         }
         if !r.installs.isEmpty {
             add(
