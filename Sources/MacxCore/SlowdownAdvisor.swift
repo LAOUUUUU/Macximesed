@@ -7,7 +7,8 @@ import IOKit.ps
 /// and WindowServer run as other users, so the app can't read their CPU time and doesn't try to explain them.
 public enum SlowdownAdvisor {
     public enum Kind: String, Sendable, Equatable, Hashable {
-        case photosAnalysis, webPage, videoDecoding, movingWallpaper, backgroundApp, memoryTight, swapGrowing, onBattery, diskNearlyFull
+        case photosAnalysis, webPage, videoDecoding, movingWallpaper, backgroundApp, memoryTight, swapGrowing, lastHour, onBattery,
+            diskNearlyFull
     }
 
     public struct Insight: Sendable, Equatable, Identifiable {

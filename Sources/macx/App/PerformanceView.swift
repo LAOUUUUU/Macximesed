@@ -17,6 +17,8 @@ struct PerformanceView: View {
     @State private var quitting: SlowdownAdvisor.Insight?
     @State private var diskFree: Double?
     @State private var diskReadAt: Date?
+    /// The background watch's heat history, read once a minute with the disk.
+    @State private var lastHour: SlowdownAdvisor.Insight?
     @State private var facts: SmallBoosts.Facts?
     @State private var factsReadAt: Date?
     @State private var boosts: [SmallBoosts.Note] = []
@@ -508,6 +510,8 @@ struct PerformanceView: View {
             if diskReadAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true {
                 diskFree = DiskUsage.startupVolume().map { 1 - $0.usedFraction }
                 diskReadAt = Date()
+                let heat = HeatHistory.read()?.insight
+                if heat != lastHour { lastHour = heat }
             }
             swapTrend.record(time: Date(), swapUsed: memory?.swapUsedBytes ?? 0, uses: found)
             var next = SlowdownAdvisor.explain(
@@ -515,6 +519,7 @@ struct PerformanceView: View {
                 running: NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.path },
                 memory: memory, onBattery: PowerSource.onBattery, diskFreeFraction: diskFree)
             if let swap = swapTrend.insight() { next.append(swap) }
+            if let lastHour { next.append(lastHour) }
             if next.map(\.id) != insights.map(\.id) { Motion.animate { insights = next } } else { insights = next }
             // A preference read and two IOKit lookups: every 10 s is plenty for brightness, charging and widgets.
             if factsReadAt.map({ Date().timeIntervalSince($0) >= 10 }) ?? true {

@@ -274,6 +274,7 @@ struct Daemon: ParsableCommand {
                     "  Its own cost (\(DateFormatter.localizedString(from: f.sampledAt, dateStyle: .none, timeStyle: .short))): \(f.summary)"
                 )
             }
+            if let last = HeatHistory.read()?.sentence { print("  Last hour: \(last)") }
             if let until = WatchPause.activeUntil() { print("  Paused until \(WatchState.clock(until)) (sudo macx daemon resume)") }
             if let settings = DaemonSettings.read() {
                 let (now, other) = settings.downloads ? ("on", "off") : ("off", "on")
