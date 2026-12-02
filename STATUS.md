@@ -4,8 +4,8 @@ The job list: what is being built now and what comes next. Finished work moves t
 
 Steps run from easiest to hardest, and each one needs only steps already built. The full plan is in [research/macximesed-v1/RESEARCH.md](research/macximesed-v1/RESEARCH.md).
 
-## 0.4.1 (2026-11-25)
-The app's idle CPU (about 43% to 0%), memory pressure and a CPU/Memory switch on the Performance tab, and the app icon for installs updated from 0.3.0.
+## 0.5.0 (2026-12-02)
+Released with detonation chamber phase 2 (Python, Perl and installer packages in the chamber, the fake-internet recorder and `--follow`; chamber ART 18 of 18, 0 false alarms), sharper checks (disguised files, where a download came from, the signed bad-site list and its live-watch rule), performance rounds 3 and 4 (Why it's slow, small boosts, Starts at login with login items, heat history, swap warning, developer storage, the weekly clean, Macximesed's own cost, energy per app on the command line) and the app polish. It also carries 0.4.1, which was never released: the app's idle CPU (about 43% to 0%), memory pressure on the Performance tab, and the icon for installs updated from 0.3.0.
 
 ## 0.4.0 (2026-11-25)
 Released with the .pkg and .dmg (signed with the release certificate) and whole-app updates for them, the app icon, motion everywhere, the status bar and update pop-up, the chamber on the Check page, the Performance tab with While playing (raw mouse, game network, Do Not Disturb shortcuts, SOCD), the 12 new watch events, the Atomic Red Team fixes (30 of 33 caught, 0 false alarms), the persist gaps, and the beta channel (beta key built in; publishing starts once this is on main).
@@ -120,6 +120,6 @@ See [CHANGELOG.md](CHANGELOG.md) for details.
 - `open` events are left out of the live watch because they're too noisy. Keychain and browser-data reads are only caught through what the reading program does next.
 - `sfltool dumpbtm` is undocumented. The parser keeps unknown keys and types and skips what it can't read; re-check on each macOS release.
 
-**Next release is 0.5.0, not 0.4.1** (Lao, 2026-11-25: too much for a x.x.1). The unreleased "Release 0.4.1" bump on main/dev must become 0.5.0 when Lao says release.
+0.4.1 was bumped on 2026-11-25 but never released (Lao: too much for an x.x.1); it went out as part of 0.5.0.
 
 **Own Minecraft launcher** (Lao 2026-11-25, no Prism/Modrinth/Mojang launcher): brief research/minecraft-launcher/RESEARCH.md, waiting for Lao's OK + Lao's Azure app registration and Mojang API review form (sign-in is 403 until Mojang allowlists the app). Roblox launcher: allowed flags + rule-following mods only, no FPS memory patch (research/game-launchers/RESEARCH.md).

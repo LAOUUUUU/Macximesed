@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-02
+
+0.4.1 was bumped but never released; its changes are part of this release.
+
 ### Added
 - **Detonation chamber, phase 2.** The chamber now runs **Python and Perl** scripts and **installer packages** (`macx chamber run Setup.pkg`: every preinstall and postinstall, of the package and each component, run the way Installer runs them, as root with its arguments and environment, with the payload's files in place as empty files; the file check's verdict is shown next to it). **Waits are skipped:** a `sleep` stand-in writes down the wait and returns at once, and 60 s or more in all is `waits-before-acting`. A **fake internet** in `curl`, `wget` and `nscurl` writes down every request and the files it would send (`-d @file`, `-F x=@file`, `--data-binary @file`, `-T file`, stdin): sending a bait keychain, browser or wallet file, a packed copy of one, or the password the fake dialog typed is `uploads-stolen-data` (critical), and running something it downloaded is `downloads-next-stage` (high). **`--follow`** fetches what the script downloads, on this Mac and read only like `guard inspect` (no cookies; never this Mac or a private network, checked again at every redirect; cut off at 5 MB as it arrives and after 60 s; the file check, which never attaches a fetched disk image, and the malware feed on each), and runs it again with that inside: 3 rounds and 10 web addresses at most, and the report lists what was fetched. New rules for shell startup files and crontab. Tested with Atomic Red Team on a Mac: 18 of 18 caught, 0 of 4 false alarms ([results](research/evaluation/chamber-art-results.md)).
 - **Sharper checks** (research/sharper-checks/RESEARCH.md):
@@ -30,6 +34,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - **Pause backups while playing** (While playing, shown only when Time Machine has a backup disk): stops a running backup and pauses automatic ones until the game quits, only if they were on, checked afterwards. Done by the background watch, and put back if the watch stops.
 
 - **Risky tier** (`macx risky`, and a folded-away Risky section on the Performance tab): Spotlight indexing off, hibernation off, Power Nap off, and a purge of Time Machine's local snapshots. Three confirmations each; the old values are stored and an undo script is written; the purge is the one thing that can't be undone and says so. Turning off Apple's background agents isn't included: macOS 27 refuses it while SIP is on (tested).
+- **Memory on the Performance tab:** the header says whether memory is fine or tight (macOS's own pressure level) and how much is swapped to disk, and the busiest list switches between **CPU** and **Memory** (each program's footprint, as Activity Monitor's Memory column). When memory is tight, the page says quitting the biggest users helps more than Boost.
 
 ### Changed
 - **The chamber's download is bigger (about 70 MB, 130 MB unpacked)** because it carries Python 3 and Perl, and its pins moved to Alpine's current packages. A chamber set up before says it's out of date; `macx chamber setup` brings it up to date.
@@ -58,13 +63,6 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - **Performance:** the SOCD row's line stopped at the end of its text instead of running across the page.
 - **Snappier pages:** switching pages is a short cross-fade instead of a slide (which made SwiftUI re-measure the whole page every frame), only the first dozen rows of a long list ease in, and the Performance tab updates its numbers every 2 s without animating the whole list. Page switches measure 0-75 ms in a debug build. `MACX_APP_SNAPSHOT` also writes each page's time to `timings.txt`.
 - **The app could crash on start when it wasn't running from inside Macximesed.app** (e.g. `macx app` from a development build): asking for the notification centre aborts the process there. Notifications are skipped in that case now, and the app no longer waits forever for a notification status it can't get. Crash report from 2026-11-24.
-
-## [0.4.1] - 2026-11-25
-
-### Added
-- **Memory on the Performance tab:** the header says whether memory is fine or tight (macOS's own pressure level) and how much is swapped to disk, and the busiest list switches between **CPU** and **Memory** (each program's footprint, as Activity Monitor's Memory column). When memory is tight, the page says quitting the biggest users helps more than Boost.
-
-### Fixed
 - **The app used about 40% CPU doing nothing, and its memory kept growing.** The breathing live square and the moving progress hairline were SwiftUI animations that never stopped, and SwiftUI re-ran the whole window's layout every frame for them. They're drawn with Core Animation now, which runs in the system's render server. On Lao's Mac: idle CPU from about 43% to 0%, memory from 194 MB and growing to a steady 112 MB.
 - **Updating from 0.3.0 didn't bring the app icon** to apps installed with `scripts/install.sh`: those updates replace only the macx program inside the app. macx now carries the icon itself, and an update adds it (and names it in Info.plist) when the app doesn't have it yet. .pkg and .dmg installs already had it.
 
