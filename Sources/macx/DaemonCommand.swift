@@ -269,6 +269,12 @@ struct Daemon: ParsableCommand {
                 print("  macx \(stale ? "last said" : "says") (\(when)): \(s.state.rawValue). \(s.message)")
                 if info.status != 0 { print("  Start it: sudo macx daemon restart") }
             }
+            if let f = SelfFootprint.read(), info.status == 0 {
+                print(
+                    "  Its own cost (\(DateFormatter.localizedString(from: f.sampledAt, dateStyle: .none, timeStyle: .short))): \(f.summary)"
+                )
+            }
+            if let last = HeatHistory.read()?.sentence() { print("  Last hour: \(last)") }
             if let until = WatchPause.activeUntil() { print("  Paused until \(WatchState.clock(until)) (sudo macx daemon resume)") }
             if let settings = DaemonSettings.read() {
                 let (now, other) = settings.downloads ? ("on", "off") : ("off", "on")

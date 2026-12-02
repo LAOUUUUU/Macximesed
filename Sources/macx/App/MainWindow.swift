@@ -359,6 +359,8 @@ struct ProtectionView: View {
 struct SettingsView: View {
     @Bindable var model: AppModel
     @State private var loginItem = SMAppService.mainApp.status == .enabled
+    @State private var ownCost: String?
+    @State private var watchCost: String?
     @State private var update = UpdateState.load()
     @State private var busy: UpdateBusy?
     @State private var report: UpdateReport?
@@ -497,6 +499,20 @@ struct SettingsView: View {
                                 Text("The first-run setup").font(Fonts.sans(14))
                                 Spacer()
                                 Button("Run setup again") { model.runSetup?() }.buttonStyle(PlainButtonStyle())
+                            }
+                            // What Macximesed itself costs: this app, and the background watch's own last report.
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("Its own cost").font(Fonts.sans(14))
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text("This app: " + (ownCost ?? "measuring…"))
+                                    if model.installed, let watchCost { Text("Background watch: " + watchCost) }
+                                }
+                                .font(Fonts.mono(11.5)).foregroundStyle(Ink.grey).textSelection(.enabled)
+                                .task {
+                                    ownCost = SelfFootprint.current()?.summary
+                                    watchCost = SelfFootprint.read()?.summary
+                                }
                             }
                         }
                     }

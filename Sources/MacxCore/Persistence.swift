@@ -559,6 +559,15 @@ public enum PersistenceRules {
                 add("macximesed-background-watch", .info, "Macximesed's own background watch (macx daemon)")
                 continue
             }
+            // Anything running as you can write a launch agent, so this one has to match exactly: its place, this macx,
+            // these arguments, nothing injected.
+            if item.kind == .userLaunchAgent, item.label == ScheduledClean.label, let own = ownProgram, item.program == own,
+                item.arguments == [own, "clean", "--scheduled"], (item.injectedLibraries ?? []).isEmpty,
+                item.path == ScheduledClean.plistURL(home: home).path
+            {
+                add("macximesed-scheduled-clean", .info, "Macximesed's own weekly clean (macx clean --schedule)")
+                continue
+            }
             switch item.kind {
             case .hiddenFolder:
                 let name = (item.path as NSString).lastPathComponent

@@ -11,8 +11,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$APP_DIR/Macximesed.app"
 
 echo "Building macx (release)..."
-swift build --package-path "$ROOT" -c release >/dev/null
-BIN="$(swift build --package-path "$ROOT" -c release --show-bin-path)/macx"
+# scripts/swift.sh picks an SDK that can build the app on a Mac with only the Command Line Tools.
+"$ROOT/scripts/swift.sh" build --package-path "$ROOT" -c release >/dev/null
+BIN="$("$ROOT/scripts/swift.sh" build --package-path "$ROOT" -c release --show-bin-path 2>/dev/null)/macx"
 VERSION=$(grep -Eo 'macxVersion = "[^"]+"' "$ROOT/Sources/MacxCore/Update.swift" | cut -d'"' -f2)
 
 # Build the new bundle next to the old one, then swap, so a running copy keeps working.

@@ -137,6 +137,47 @@ struct CleanupCatalogTests {
         #expect(named.map(\.id) == ["cache:BraveSoftware"])
     }
 
+    /// Round 4 item 3: a cache is titled by its app's name, not its folder, and a row says why it isn't picked.
+    @Test func titlesUseTheAppsNameAndRowsSayWhyTheyArentPicked() throws {
+        let home = try makeHome()
+        let items = byID(CleanupCatalog.safe(context(home, running: ["com.spotify.client"])))
+        let spotify = [items["cache:com.spotify.client"]?.title, items["cache:com.spotify.client.installer"]?.title]
+        #expect(spotify.allSatisfy { $0?.hasPrefix("Spotify cache") == true })
+        #expect(Set(spotify).count == 2)  // two folders of one app stay told apart
+        #expect(items["cache:GeoServices"]?.title == "GeoServices cache")
+        #expect(items["cache:com.spotify.client"]?.holdBack?.contains("Spotify is running") == true)
+        #expect(items["cache:GeoServices"]?.holdBack?.contains("Owner unknown") == true)
+        #expect(items["cache:Homebrew"]?.holdBack == nil)
+    }
+
+    /// Round 4 item 2: Cargo's downloaded crates are a cache like npm's (found under CARGO_HOME, else ~/.cargo).
+    @Test func cargosRegistryIsFoundWhereCargoKeepsIt() throws {
+        let home = try TempDir()
+        #expect(ToolCache.cargo(home: home.url, environment: [:]) == nil)
+        try home.file(".cargo/registry/cache/index.crates.io-1/serde-1.0.crate")
+        #expect(ToolCache.cargo(home: home.url, environment: [:])?.url.path == home.url.appendingPathComponent(".cargo/registry").path)
+        try home.file("elsewhere/registry/cache/x.crate")
+        let custom = ToolCache.cargo(home: home.url, environment: ["CARGO_HOME": home.url.appendingPathComponent("elsewhere").path])
+        #expect(custom?.url.path == home.url.appendingPathComponent("elsewhere/registry").path)
+        #expect(custom?.tool == "cargo")
+    }
+
+    /// Big developer folders whose only clean way out deletes for good: listed with their size and how to remove
+    /// them, never moved. iOS backups only with Full Disk Access, so listing them can't raise a privacy prompt.
+    @Test func developerStorageIsReportedNotMoved() throws {
+        let home = try TempDir()
+        try home.file("Library/Developer/CoreSimulator/Devices/ABC/data/x", String(repeating: "s", count: 5000))
+        try home.file("Library/Developer/Xcode/Archives/2026-11-30/App.xcarchive/x", "a")
+        try home.file("Library/Application Support/MobileSync/Backup/0000-1111/Info.plist", "b")
+        let without = DeveloperStorage.report(home: home.url, fullDiskAccess: false)
+        #expect(Set(without.map(\.id)) == ["simulators", "archives"])
+        #expect(without.allSatisfy { $0.bytes > 0 && !$0.how.isEmpty })
+        #expect(without.first { $0.id == "simulators" }?.how.contains("simctl delete unavailable") == true)
+        let with = DeveloperStorage.report(home: home.url, fullDiskAccess: true)
+        #expect(with.first { $0.id == "ios-backups" }?.how.contains("Manage Backups") == true)
+        #expect(home.exists("Library/Developer/CoreSimulator/Devices/ABC/data/x"))
+    }
+
     @Test func usesXcodesCustomDerivedDataLocationWhenSet() throws {
         let home = try makeHome()
         let custom = home.url.appendingPathComponent("Elsewhere/DerivedData")

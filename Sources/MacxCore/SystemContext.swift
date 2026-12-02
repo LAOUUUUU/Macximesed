@@ -168,7 +168,22 @@ public struct ToolCache: Sendable, Equatable {
         ask("pip3", ["cache", "dir"])
         ask("yarn", ["cache", "dir"])
         ask("pnpm", ["store", "path"])
+        // Go keeps its module cache read-only; the undo store moves the whole folder and can still empty it.
+        ask("go", ["env", "GOMODCACHE"])
+        if let c = cargo(home: FileManager.default.homeDirectoryForCurrentUser, environment: ProcessInfo.processInfo.environment) {
+            out.append(c)
+        }
         return out
+    }
+
+    /// Cargo's downloaded crates and their unpacked sources (`registry`), under `CARGO_HOME` or `~/.cargo`. Cargo has
+    /// no command that prints it; it downloads again whatever it needs.
+    public static func cargo(home: URL, environment: [String: String]) -> ToolCache? {
+        let base = environment["CARGO_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? home.appendingPathComponent(".cargo")
+        let registry = base.appendingPathComponent("registry", isDirectory: true)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: registry.path, isDirectory: &isDir), isDir.boolValue else { return nil }
+        return ToolCache(tool: "cargo", url: registry)
     }
 }
 

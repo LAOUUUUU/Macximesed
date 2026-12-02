@@ -1,6 +1,8 @@
 import AppKit
 import MacxCore
+import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Performance: what's using the Mac and whether it's throttling, Boost, the reversible tweaks, and games.
 /// Every action runs the app's own `macx` (the same code as `macx top`, `boost`, `tune` and `games`).
@@ -10,11 +12,24 @@ struct PerformanceView: View {
     @State private var level = ThermalLevel.current
     @State private var pressure = ThermalPressure.current()
     @State private var memory = MemoryState.current()
+    @State private var swapTrend = SwapTrend()
     @State private var allUses: [CPUUse] = []
     @State private var insights: [SlowdownAdvisor.Insight] = []
     @State private var quitting: SlowdownAdvisor.Insight?
     @State private var diskFree: Double?
     @State private var diskReadAt: Date?
+    /// The background watch's heat history, read once a minute with the disk.
+    @State private var lastHour: SlowdownAdvisor.Insight?
+    @State private var facts: SmallBoosts.Facts?
+    @State private var factsReadAt: Date?
+    @State private var boosts: [SmallBoosts.Note] = []
+    @State private var agents: [StartupWeight.Agent]?
+    @State private var agentCosts: [StartupWeight.Cost] = []
+    /// Listed by the background watch (nil: it hasn't, or isn't installed).
+    @State private var loginItems: [StartupWeight.LoginItem]?
+    @State private var loginCosts: [StartupWeight.LoginItemCost] = []
+    /// Biggest first as of the first sample, then kept: rows don't move under the pointer every 2 s.
+    @State private var agentOrder: [String]?
     @State private var byMemory = false
     @State private var boostOn = TweakLedger.load(at: Boost.defaultLedger) != nil
     @State private var applied = Set(Tune.applied())
@@ -23,6 +38,13 @@ struct PerformanceView: View {
     @State private var timeMachineSetUp = false
     @State private var busy: String?
     @State private var note: String?
+    /// The last failed action of a row, shown under that row (in ink) instead of at the top of the page.
+    @State private var failure: Failure?
+
+    struct Failure: Equatable {
+        var key: String
+        var text: String
+    }
     @State private var hooks = GameHooks.load()
     @State private var jitter: String?
     @State private var socdPermitted = SOCDController.permitted
@@ -75,14 +97,16 @@ struct PerformanceView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let note { Text(note).font(Fonts.sans(13)).foregroundStyle(Ink.grey).padding(.top, 18).transition(.opacity) }
+                    if let note { Text(note).font(Fonts.sans(13)).foregroundStyle(Ink.text).padding(.top, 18).transition(.opacity) }
                     if !insights.isEmpty { whySlow.transition(.opacity) }
                     live.reveal(0)
+                    if !boosts.isEmpty { smallBoosts.transition(.opacity) }
                     tune.reveal(1)
-                    whilePlaying.reveal(2)
+                    if !agentCosts.isEmpty || loginItems != nil { startsAtLogin.reveal(2) }
                     gamesSection.reveal(3)
-                    gameTips.reveal(4)
-                    RiskySection(model: model).reveal(5)
+                    whilePlaying.reveal(4)
+                    gameTips.reveal(5)
+                    RiskySection(model: model).reveal(6)
                 }
                 .padding(.horizontal, 48).padding(.bottom, 32)
             }
@@ -91,6 +115,7 @@ struct PerformanceView: View {
         .motion(value: note)
         .task { await sample() }
         .task { if games == nil { loadGames() } }
+        .task { if agents == nil { await loadAgents() } }
     }
 
     // MARK: Live
@@ -149,11 +174,114 @@ struct PerformanceView: View {
                     if i.appPath != nil {
                         Button("Quit…") { quitting = i }.buttonStyle(PlainButtonStyle(kind: .secondary))
                     }
+                    if let pane = i.settings { settingsButton(pane) }
                 }
                 .padding(.vertical, 9)
                 .background(alignment: .bottom) { Hairline() }
             }
         }
+    }
+
+    // MARK: Small boosts
+
+    var smallBoosts: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header(
+                "Small boosts",
+                info:
+                    "Things that cost a little heat or memory all the time. macx only reads them and opens the Settings pane; the choice is yours."
+            )
+            ForEach(boosts) { n in
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(n.title).font(Fonts.sans(13.5))
+                        Text(n.detail).font(Fonts.sans(12)).foregroundStyle(Ink.grey).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    if let pane = n.settings { settingsButton(pane) }
+                }
+                .padding(.vertical, 9)
+                .background(alignment: .bottom) { Hairline() }
+            }
+        }
+    }
+
+    func settingsButton(_ pane: SettingsPane) -> some View {
+        Button("Open \(pane.title)") { NSWorkspace.shared.open(pane.url) }.buttonStyle(PlainButtonStyle(kind: .secondary))
+            .fixedSize()
+    }
+
+    // MARK: Starts at login
+
+    var startsAtLogin: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header(
+                "Starts at login",
+                info:
+                    "Launch agents from other apps that start with your login. Biggest first when the page opened, by what each one's program was using. Off stops it starting from your next login (it keeps running until then), and On puts it back. Ones run by a script interpreter can't be told apart from other scripts, so they're not measured. Login items are listed by the background watch (only root can list them) and switched in Login Items settings. Computer-wide daemons are on the Startup items page."
+            )
+            ForEach(agentRows, id: \.agent.label) { c in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(c.agent.name).font(Fonts.sans(13.5)).lineLimit(1)
+                        Text(c.agent.label).font(Fonts.mono(11)).foregroundStyle(Ink.grey).lineLimit(1).truncationMode(.middle)
+                        failed("agent:" + c.agent.label)
+                    }
+                    Spacer()
+                    Text(
+                        !c.agent.measurable ? "not measured" : c.processes == 0 ? "not running" : "\(formatMemory(c.memoryBytes)) now"
+                    )
+                    .font(Fonts.mono(12)).foregroundStyle(Ink.grey)
+                    if c.agent.canTurnOff {
+                        TwoState(label: "\(c.agent.name) at login", isOn: !applied.contains("agent:" + c.agent.label)) { on in
+                            setAgent(c.agent, startsAtLogin: on)
+                        }
+                        .disabled(busy != nil)
+                    }
+                }
+                .padding(.vertical, 9)
+                .background(alignment: .bottom) { Hairline() }
+            }
+            ForEach(loginCosts, id: \.item.id) { c in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(c.item.name).font(Fonts.sans(13.5)).lineLimit(1)
+                        Text(c.item.enabled ? "login item" : "login item, switched off").font(Fonts.mono(11)).foregroundStyle(Ink.grey)
+                    }
+                    Spacer()
+                    Text(c.processes == 0 ? "not running" : "\(formatMemory(c.memoryBytes)) now").font(Fonts.mono(12))
+                        .foregroundStyle(Ink.grey)
+                }
+                .padding(.vertical, 9)
+                .background(alignment: .bottom) { Hairline() }
+            }
+            if loginItems == nil {
+                Text("Login items show here once the background watch has listed them (only root can).").font(Fonts.sans(12))
+                    .foregroundStyle(Ink.grey).padding(.top, 10)
+            }
+            HStack(spacing: 10) {
+                Button("All startup items") { model.section = .startup }.buttonStyle(PlainButtonStyle())
+                if loginItems != nil {
+                    Button("Login Items settings") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(PlainButtonStyle())
+                }
+                if agentCosts.count > agentRows.count {
+                    Text("and \(agentCosts.count - agentRows.count) more launch agents").font(Fonts.sans(12)).foregroundStyle(Ink.grey)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 10)
+        }
+    }
+
+    /// The five biggest, plus any you turned off, so On is always within reach.
+    var agentRows: [StartupWeight.Cost] {
+        Array(agentCosts.prefix(5)) + agentCosts.dropFirst(5).filter { applied.contains("agent:" + $0.agent.label) }
+    }
+
+    /// Ranked at the next sample, so rows don't all read "not running" first.
+    func loadAgents() async {
+        agents = await Task.detached(priority: .utility) { StartupWeight.agents() }.value
+        loginItems = StartupWeight.readLoginItems(from: StartupWeight.loginItemsPath(uid: getuid()))
     }
 
     /// On the page, not on the section: the section can leave when the app calms down while the dialog is open.
@@ -190,6 +318,7 @@ struct PerformanceView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t.title).font(Fonts.sans(13.5))
                         Text(t.why).font(Fonts.sans(12)).foregroundStyle(Ink.grey)
+                        failed(t.id)
                     }
                     Spacer()
                     TwoState(label: t.title, isOn: applied.contains(t.id)) { on in setTweak(t.id, on: on) }
@@ -212,8 +341,7 @@ struct PerformanceView: View {
             )
             if let games {
                 if games.isEmpty {
-                    Text("No games found. Add one in Terminal: macx games add PATH").font(Fonts.sans(13)).foregroundStyle(Ink.grey)
-                        .padding(.vertical, 12)
+                    Text("No games found yet.").font(Fonts.sans(13)).foregroundStyle(Ink.grey).padding(.top, 12)
                 }
                 ForEach(Array(games.enumerated()), id: \.element.url) { i, g in
                     HStack(alignment: .firstTextBaseline, spacing: 16) {
@@ -239,6 +367,12 @@ struct PerformanceView: View {
                     .background(alignment: .bottom) { Hairline() }
                     .reveal(i, rise: 3)
                 }
+                HStack(spacing: 10) {
+                    Button("Add a game…") { addGame() }.buttonStyle(PlainButtonStyle()).disabled(busy != nil)
+                    failed("add-game")
+                    Spacer()
+                }
+                .padding(.vertical, 10)
             } else {
                 HairlineProgress().padding(.vertical, 14)
             }
@@ -294,7 +428,8 @@ struct PerformanceView: View {
                     Text("SOCD (snap tap)").font(Fonts.sans(13.5))
                     InfoButton(
                         text:
-                            "Of A and D (or W and S) held together, the game only sees the one pressed last. Switch it on per game below. CS2 kicks players for it on official servers and ESL bans it, so only use it where it's allowed. Macximesed sees your key presses only while that game is in front, and keeps nothing."
+                            "Of A and D (or W and S) held together, the game only sees the one pressed last. Switch it on per game below. CS2 kicks players for it on official servers and ESL bans it, so only use it where it's allowed. Macximesed sees your key presses only while that game is in front, and keeps nothing.",
+                        about: "SOCD"
                     )
                 }
                 if socdPermitted {
@@ -314,6 +449,8 @@ struct PerformanceView: View {
                     }
                 }
             }
+            // Full width, so its hairline runs to the edge like every other row's.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 10)
             .background(alignment: .bottom) { Hairline() }
         }
@@ -370,7 +507,7 @@ struct PerformanceView: View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 SectionLabel(text: title)
-                InfoButton(text: info)
+                InfoButton(text: info, about: title)
                 Spacer()
             }
             .padding(.top, 28).padding(.bottom, 6)
@@ -398,25 +535,91 @@ struct PerformanceView: View {
             if diskReadAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true {
                 diskFree = DiskUsage.startupVolume().map { 1 - $0.usedFraction }
                 diskReadAt = Date()
+                let heat = HeatHistory.read()?.insight()
+                if heat != lastHour { lastHour = heat }
+                // The watch lists login items hourly; pick up a new list while the page is open.
+                let items = StartupWeight.readLoginItems(from: StartupWeight.loginItemsPath(uid: getuid()))
+                if items != loginItems { loginItems = items }
             }
-            let next = SlowdownAdvisor.explain(
+            // No reading, no record: a 0 would make the next good one look like a jump.
+            if let swap = memory?.swapUsedBytes { swapTrend.record(time: Date(), swapUsed: swap, uses: found) }
+            var next = SlowdownAdvisor.explain(
                 uses: found, front: FrontApp.shared.lastPath, ownApp: Self.ownApp, selfPID: getpid(), shown: Set(insights.map(\.id)),
                 running: NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.path },
                 memory: memory, onBattery: PowerSource.onBattery, diskFreeFraction: diskFree)
+            if let swap = swapTrend.insight() { next.append(swap) }
+            if let lastHour { next.append(lastHour) }
             if next.map(\.id) != insights.map(\.id) { Motion.animate { insights = next } } else { insights = next }
-            boostOn = TweakLedger.load(at: Boost.defaultLedger) != nil
+            // A preference read and two IOKit lookups: every 10 s is plenty for brightness, charging and widgets.
+            if factsReadAt.map({ Date().timeIntervalSince($0) >= 10 }) ?? true {
+                facts = SmallBoosts.Facts.current(thermal: level)
+                factsReadAt = Date()
+            }
+            if var facts {
+                facts.thermal = level  // read every 2 s; the rest every 10 s
+                let notes = SmallBoosts.notes(facts, uses: found, displayName: Self.displayName)
+                if notes.map(\.id) != boosts.map(\.id) { Motion.animate { boosts = notes } } else { boosts = notes }
+            }
+            if let agents, !found.isEmpty {
+                let ranked = StartupWeight.rank(agents, uses: found)
+                let order = agentOrder ?? ranked.map(\.agent.label)
+                agentOrder = order
+                let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+                agentCosts = ranked.sorted { (place[$0.agent.label] ?? .max) < (place[$1.agent.label] ?? .max) }
+            }
+            if let loginItems, !found.isEmpty {
+                let ranked = StartupWeight.rank(loginItems: loginItems, uses: found)
+                // Same order as when the page opened, like the agents.
+                let order = loginCosts.isEmpty ? ranked.map(\.item.id) : loginCosts.map(\.item.id)
+                loginCosts = ranked.sorted { (order.firstIndex(of: $0.item.id) ?? .max) < (order.firstIndex(of: $1.item.id) ?? .max) }
+            }
+            // Only when it changed: writing the page's own state makes SwiftUI rebuild every section.
+            let boosted = TweakLedger.load(at: Boost.defaultLedger) != nil
+            if boosted != boostOn { boostOn = boosted }
         }
     }
 
-    func run(_ title: String, _ args: [String], then done: @escaping (Int32, String) -> Void = { _, _ in }) {
+    /// - key: the row the action belongs to; a failure shows under that row (else at the top of the page).
+    func run(
+        _ title: String, _ args: [String], key: String? = nil, then done: @escaping (Int32, String) -> Void = { _, _ in }
+    ) {
         busy = title
         let job = model.begin(title)
         Task {
             let (code, out) = await AppModel.runMacx(args)
             busy = nil
             model.end(job, code == 0 ? title.replacingOccurrences(of: "…", with: "") + ": done" : title + ": didn't work")
-            if code != 0 { Motion.animate { note = out.split(separator: "\n").last.map(String.init) ?? "It didn't work." } }
+            let message = out.split(separator: "\n").last.map(String.init) ?? "It didn't work."
+            Motion.animate {
+                if code != 0, let key {
+                    failure = Failure(key: key, text: message)
+                } else if code != 0 {
+                    note = message
+                } else if failure?.key == key {
+                    failure = nil
+                }
+            }
             done(code, out)
+        }
+    }
+
+    /// The failure of this row's last action, if it failed.
+    @ViewBuilder func failed(_ key: String) -> some View {
+        if let failure, failure.key == key {
+            Text(failure.text).font(Fonts.sans(12)).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity)
+        }
+    }
+
+    /// `macx games add PATH` for an app you pick, then the list again.
+    func addGame() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.prompt = "Add"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        run("Adding \(url.deletingPathExtension().lastPathComponent)", ["games", "add", url.path], key: "add-game") { code, _ in
+            if code == 0 { loadGames() }
         }
     }
 
@@ -430,8 +633,19 @@ struct PerformanceView: View {
         run("Turning Boost off", ["boost", "off"]) { _, _ in boostOn = TweakLedger.load(at: Boost.defaultLedger) != nil }
     }
 
+    /// `macx tune apply agent:LABEL` (off from the next login) or `tune undo` (back on).
+    func setAgent(_ a: StartupWeight.Agent, startsAtLogin: Bool) {
+        let id = "agent:" + a.label
+        run(
+            startsAtLogin ? "Letting \(a.name) start at login" : "Stopping \(a.name) from starting at login",
+            ["tune", startsAtLogin ? "undo" : "apply", id], key: id
+        ) { _, _ in
+            Motion.animate { applied = Set(Tune.applied()) }
+        }
+    }
+
     func setTweak(_ id: String, on: Bool) {
-        run(on ? "Turning on \(id)" : "Putting back \(id)", ["tune", on ? "apply" : "undo", id]) { _, _ in
+        run(on ? "Turning on \(id)" : "Putting back \(id)", ["tune", on ? "apply" : "undo", id], key: id) { _, _ in
             Motion.animate { applied = Set(Tune.applied()) }
         }
     }
@@ -501,6 +715,15 @@ struct PerformanceView: View {
         p.standardError = FileHandle.nullDevice
         p.terminationHandler = { _ in Task { @MainActor in model.end(job, "Finished playing \(g.name); Boost is off") } }
         do { try p.run() } catch { model.end(job, "Couldn't start \(g.name)") }
+    }
+
+    /// Finder's name for an app ("Find My" for FindMy.app), remembered: the widgets note asks every 2 s.
+    static var displayNames: [String: String] = [:]
+    static func displayName(_ app: String) -> String {
+        if let n = displayNames[app] { return n }
+        let n = (FileManager.default.displayName(atPath: app) as NSString).deletingPathExtension
+        displayNames[app] = n
+        return n
     }
 
     /// Apps you could boost: regular apps that are running, except this one.

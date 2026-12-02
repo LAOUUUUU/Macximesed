@@ -32,6 +32,27 @@ final class TempDir {
 
 @Suite("Undo store")
 struct UndoStoreTests {
+    /// Round 4 item 2: Go keeps its module cache read-only. A cleaned one must still empty and purge.
+    @Test func emptyAndPurgeDeleteReadOnlyFoldersToo() throws {
+        let tmp = try TempDir()
+        let fm = FileManager.default
+        for name in ["a", "b"] {
+            let module = try tmp.file("home/go/pkg/mod-\(name)/example.com/m@v1/m.go").deletingLastPathComponent()
+            try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: module.appendingPathComponent("m.go").path)
+            try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: module.path)
+        }
+        let root = tmp.url.appendingPathComponent("undo")
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        try UndoStore(root: root, now: { start }).stash([tmp.url.appendingPathComponent("home/go/pkg/mod-a")], reason: "clean: go:cache")
+        let later = UndoStore(root: root, now: { start.addingTimeInterval(30 * 86_400) })
+        try later.stash([tmp.url.appendingPathComponent("home/go/pkg/mod-b")], reason: "clean: go:cache")
+        let store = later
+        #expect(try store.purge(olderThan: 14 * 86_400).count == 1)
+        #expect(try store.batches().count == 1)
+        #expect(try store.empty().count == 1)
+        #expect(try store.batches().isEmpty)
+    }
+
     @Test func stashMovesItemsOutAndRestorePutsThemBackIdentical() throws {
         let tmp = try TempDir()
         try tmp.file("home/Library/Caches/AppA/blob.bin", "hello cache")
@@ -159,5 +180,19 @@ struct UndoStoreTests {
         try tmp.file("d/e/b.txt", String(repeating: "b", count: 5000))
         #expect(allocatedSize(of: tmp.url.appendingPathComponent("d")) >= 10000)
         #expect(allocatedSize(of: tmp.url.appendingPathComponent("missing")) == 0)
+    }
+
+    /// Review fix: a manifest whose id isn't its own folder's name is ignored, so purge and empty can't be pointed
+    /// outside the undo folder by an edited manifest.
+    @Test func aManifestNamingAnotherFolderIsIgnored() throws {
+        let tmp = try TempDir()
+        let root = tmp.url.appendingPathComponent("undo")
+        try tmp.file("a/x", "a")
+        let store = UndoStore(root: root, now: { Date(timeIntervalSince1970: 1) })
+        let batch = try store.stash([tmp.url.appendingPathComponent("a")], reason: "clean: x")
+        let manifest = root.appendingPathComponent(batch.id).appendingPathComponent("manifest.json")
+        let text = try String(contentsOf: manifest, encoding: .utf8).replacingOccurrences(of: batch.id, with: "../../victim")
+        try text.write(to: manifest, atomically: true, encoding: .utf8)
+        #expect(try store.batches().isEmpty)
     }
 }

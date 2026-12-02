@@ -132,11 +132,31 @@ struct Watch: ParsableCommand {
             let timer = DispatchSource.makeTimerSource(queue: Self.signalQueue)
             timer.schedule(deadline: .now() + 30, repeating: 30)
             var ticks = 0
+            // The minute-by-minute work runs here, not on the queue that also handles SIGTERM.
+            let work = DispatchQueue(label: "dev.macximesed.watch.records", qos: .utility)
+            let heat = HeatHistory.Recorder()
+            let energy = EnergyLedger.Recorder()
             timer.setEventHandler {
                 // Every 5 minutes, give memory freed after a burst of events back to macOS, so the watch stays small
                 // while nothing is happening.
                 ticks += 1
                 if ticks % 10 == 0 { malloc_zone_pressure_relief(nil, 0) }
+                // Its own CPU time and memory, for `macx daemon status` and the app (round 4 item 10).
+                if ticks == 1 || ticks % 10 == 0 { work.async { try? SelfFootprint.current()?.write() } }
+                // What heated the Mac in the last hour, a minute at a time (round 4 item 6).
+                if ticks % 2 == 0 { work.async { heat.tick() } }
+                // Energy per app, every 5 minutes (experimental, round 4 item 8; `macx top --energy`).
+                if ticks % 10 == 5 { work.async { energy.tick() } }
+                // The signed-in user's login items, for Starts at login (only root can list them; round 4 item 4).
+                // On the records queue: sfltool can take up to 8 s, and this queue also handles SIGTERM.
+                if ticks % 120 == 2, let user = WatchUser.resolve() {
+                    work.async {
+                        guard let dump = try? ProcessRunner(timeout: 8).run("/usr/bin/sfltool", ["dumpbtm"]) else { return }
+                        try? StartupWeight.save(
+                            loginItems: StartupWeight.loginItems(fromDump: dump, uid: user.uid),
+                            to: StartupWeight.loginItemsPath(uid: user.uid), owner: (user.uid, user.gid))
+                    }
+                }
                 guard stamp.changed() else { return }
                 Log.info("watch", "binary changed after an update; restarting")
                 print("macx was updated; restarting on the new version.")
