@@ -149,9 +149,9 @@ struct Chamber: ParsableCommand {
             if let p = o.package {
                 Swift.print("\nInstall scripts run the way Installer runs them (as root): \(p.scripts.joined(separator: ", ")).")
                 for s in p.skipped { Swift.print("  Couldn't run \(s).") }
+                let files = p.payloadFiles == 1 ? "1 file was" : "\(p.payloadFiles) files were"
                 Swift.print(
-                    "The payload's \(p.payloadFiles) files were in place as empty files: the apps and programs in a package can't run in the light chamber."
-                )
+                    "The payload's \(files) in place as empty files: the apps and programs in a package can't run in the light chamber.")
             }
             if !o.fetched.isEmpty {
                 Swift.print("\nFetched for --follow (each server that answered saw a request from your IP):")
@@ -160,7 +160,8 @@ struct Chamber: ParsableCommand {
                         Swift.print("  \(f.url)\n      \(e)")
                         continue
                     }
-                    var facts = ["\(f.bytes / 1000) KB", "SHA-256 \(f.sha256?.prefix(16) ?? "")…"]
+                    let size = f.bytes < 1000 ? "\(f.bytes) bytes" : "\(f.bytes / 1000) KB"
+                    var facts = [size, "SHA-256 \(f.sha256?.prefix(16) ?? "")…"]
                     if let name = f.knownMalware { facts.append("known malware: \(name)") }
                     if let v = f.checkVerdict { facts.append("file check: \(v.rawValue)") }
                     Swift.print("  \(f.url)\(f.finalURL.map { " → \($0)" } ?? "")\n      \(facts.joined(separator: ", "))")
