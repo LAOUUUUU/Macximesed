@@ -10,6 +10,7 @@ struct PerformanceView: View {
     @State private var level = ThermalLevel.current
     @State private var pressure = ThermalPressure.current()
     @State private var memory = MemoryState.current()
+    @State private var swapTrend = SwapTrend()
     @State private var allUses: [CPUUse] = []
     @State private var insights: [SlowdownAdvisor.Insight] = []
     @State private var quitting: SlowdownAdvisor.Insight?
@@ -492,10 +493,12 @@ struct PerformanceView: View {
                 diskFree = DiskUsage.startupVolume().map { 1 - $0.usedFraction }
                 diskReadAt = Date()
             }
-            let next = SlowdownAdvisor.explain(
+            swapTrend.record(time: Date(), swapUsed: memory?.swapUsedBytes ?? 0, uses: found)
+            var next = SlowdownAdvisor.explain(
                 uses: found, front: FrontApp.shared.lastPath, ownApp: Self.ownApp, selfPID: getpid(), shown: Set(insights.map(\.id)),
                 running: NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.path },
                 memory: memory, onBattery: PowerSource.onBattery, diskFreeFraction: diskFree)
+            if let swap = swapTrend.insight() { next.append(swap) }
             if next.map(\.id) != insights.map(\.id) { Motion.animate { insights = next } } else { insights = next }
             // A preference read and two IOKit lookups: every 10 s is plenty for brightness, charging and widgets.
             if factsReadAt.map({ Date().timeIntervalSince($0) >= 10 }) ?? true {

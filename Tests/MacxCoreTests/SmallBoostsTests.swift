@@ -229,4 +229,36 @@ struct SmallBoostsTests {
         let linked = found.first { $0.label == "com.example.linked" }
         #expect(linked?.resolvedProgram == real.resolvingSymlinksInPath().path)
     }
+
+    /// Item 9: Low Power Mode left on while plugged in caps the chip for nothing; a worn battery is said plainly.
+    @Test func batteryAwareNotes() {
+        func kinds(_ f: SmallBoosts.Facts) -> Set<SmallBoosts.Kind> { Set(SmallBoosts.notes(f, uses: []).map(\.kind)) }
+        var f = SmallBoosts.Facts(desktopWidgetsShown: false)
+        f.lowPowerMode = true
+        #expect(kinds(f) == [.lowPowerPluggedIn])
+        f.onBattery = true
+        #expect(kinds(f).isEmpty)
+        f = SmallBoosts.Facts(desktopWidgetsShown: false)
+        f.battery = SmallBoosts.BatteryHealth(fraction: 0.76, cycles: 412)
+        let worn = SmallBoosts.notes(f, uses: []).first
+        #expect(worn?.kind == .batteryWorn)
+        #expect(worn?.title == "The battery holds about 76% of its original charge (412 cycles)")
+        #expect(worn?.settings == .battery)
+        f.battery = SmallBoosts.BatteryHealth(fraction: 0.83, cycles: 300)
+        #expect(kinds(f).isEmpty)
+    }
+
+    /// AppleSmartBattery's raw maximum against its design capacity (Apple doesn't publish macOS's own formula).
+    @Test func batteryHealthIsReadFromAppleSmartBattery() {
+        let top: [String: Any] = ["AppleRawMaxCapacity": 3659, "DesignCapacity": 4563, "CycleCount": 412]
+        let h = SmallBoosts.batteryHealth(fromSmartBattery: top)
+        #expect(h?.cycles == 412)
+        #expect(abs((h?.fraction ?? 0) - 3659.0 / 4563.0) < 0.0001)
+        // Some versions keep the figures inside BatteryData.
+        let nested: [String: Any] = ["BatteryData": ["FullChargeCapacity": 3659, "DesignCapacity": 4563]]
+        #expect(SmallBoosts.batteryHealth(fromSmartBattery: nested)?.cycles == nil)
+        #expect(SmallBoosts.batteryHealth(fromSmartBattery: nested) != nil)
+        #expect(SmallBoosts.batteryHealth(fromSmartBattery: ["DesignCapacity": 0, "AppleRawMaxCapacity": 10]) == nil)
+        #expect(SmallBoosts.batteryHealth(fromSmartBattery: [:]) == nil)
+    }
 }

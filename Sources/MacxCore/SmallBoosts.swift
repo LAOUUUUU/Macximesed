@@ -7,7 +7,7 @@ import IOKit.ps
 /// it never changes these settings itself.
 public enum SmallBoosts {
     public enum Kind: String, Sendable, Equatable {
-        case widgets, brightness, charging
+        case widgets, brightness, charging, lowPowerPluggedIn, batteryWorn
     }
 
     public struct Note: Sendable, Equatable, Identifiable {
@@ -16,6 +16,17 @@ public enum SmallBoosts {
         public var detail: String
         public var settings: SettingsPane?
         public var id: String { kind.rawValue }
+    }
+
+    /// The battery's full-charge capacity against its design capacity, and its charge cycles.
+    public struct BatteryHealth: Sendable, Equatable {
+        public var fraction: Double
+        public var cycles: Int?
+
+        public init(fraction: Double, cycles: Int?) {
+            self.fraction = fraction
+            self.cycles = cycles
+        }
     }
 
     /// What the Mac says right now, read by the app (see `Facts.current`).
@@ -27,6 +38,9 @@ public enum SmallBoosts {
         /// The battery is charging now (IOKit power sources).
         public var charging: Bool
         public var thermal: ThermalLevel
+        public var onBattery = false
+        public var lowPowerMode = false
+        public var battery: BatteryHealth?
 
         public init(
             desktopWidgetsShown: Bool = true, brightness: Double? = nil, charging: Bool = false, thermal: ThermalLevel = .nominal
@@ -39,9 +53,13 @@ public enum SmallBoosts {
 
         /// From the Mac: a preference read and two IOKit lookups, all quick (no root, no privacy prompt).
         public static func current(thermal: ThermalLevel = .current) -> Facts {
-            Facts(
+            var f = Facts(
                 desktopWidgetsShown: desktopWidgetsShownNow(), brightness: builtInBrightness(), charging: chargingNow(),
                 thermal: thermal)
+            f.onBattery = PowerSource.onBattery
+            f.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+            f.battery = smartBattery()
+            return f
         }
     }
 
@@ -53,6 +71,28 @@ public enum SmallBoosts {
         let bottom = (b["min"] as? NSNumber)?.doubleValue ?? 0
         guard top > bottom else { return nil }
         return min(1, max(0, (value - bottom) / (top - bottom)))
+    }
+
+    /// AppleSmartBattery's raw maximum capacity against its design capacity (the usual reading; Apple doesn't publish
+    /// how Battery settings works out its own figure). Older layouts keep them inside `BatteryData`.
+    static func batteryHealth(fromSmartBattery p: [String: Any]) -> BatteryHealth? {
+        let data = p["BatteryData"] as? [String: Any] ?? [:]
+        func number(_ key: String, _ d: [String: Any]) -> Double? { (d[key] as? NSNumber)?.doubleValue }
+        guard let design = number("DesignCapacity", p) ?? number("DesignCapacity", data), design > 0,
+            let full = number("AppleRawMaxCapacity", p) ?? number("FullChargeCapacity", data), full > 0
+        else { return nil }
+        return BatteryHealth(fraction: full / design, cycles: (p["CycleCount"] as? NSNumber)?.intValue)
+    }
+
+    static func smartBattery() -> BatteryHealth? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        var props: Unmanaged<CFMutableDictionary>?
+        guard IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+            let dict = props?.takeRetainedValue() as? [String: Any]
+        else { return nil }
+        return batteryHealth(fromSmartBattery: dict)
     }
 
     static func isCharging(powerSource d: [String: Any]) -> Bool { d[kIOPSIsChargingKey] as? Bool == true }
@@ -127,6 +167,24 @@ public enum SmallBoosts {
                     kind: .charging, title: "Charging while the Mac is warm",
                     detail:
                         "Charging makes some heat of its own, so a warm Mac has a little less room before it slows down. If you often play plugged in, Battery settings can hold the charge lower (Charge Limit, macOS 26.4 and later) or let Optimized Battery Charging wait.",
+                    settings: .battery))
+        }
+        if facts.lowPowerMode, !facts.onBattery {
+            out.append(
+                Note(
+                    kind: .lowPowerPluggedIn, title: "Low Power Mode is on while plugged in",
+                    detail:
+                        "It keeps the chip slower even on the charger. In Battery settings, Low Power Mode can be set to Only on Battery.",
+                    settings: .battery))
+        }
+        if let b = facts.battery, b.fraction < 0.8 {
+            out.append(
+                Note(
+                    kind: .batteryWorn,
+                    title: "The battery holds about \(Int((b.fraction * 100).rounded()))% of its original charge"
+                        + (b.cycles.map { " (\($0) cycles)" } ?? ""),
+                    detail:
+                        "Apple designs Mac batteries to keep up to 80% of their capacity at their maximum cycle count. Battery settings shows Apple's own verdict on its health.",
                     settings: .battery))
         }
         return out

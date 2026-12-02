@@ -32,6 +32,16 @@ public struct CleanupItem: Sendable, Equatable {
     public var owner: Ownership
     /// Why moving it now could upset something: a process with files open inside, or its app running.
     public var inUseBy: String?
+
+    /// Why it isn't picked by itself, in words for its row (nil: it is).
+    public var holdBack: String? {
+        if let user = inUseBy {
+            if case .app(let name, _) = owner, user == name { return "\(name) is running, so it's left alone until it quits." }
+            return "In use by \(user), so it's left alone."
+        }
+        if owner == .unknown { return "Owner unknown, so it isn't picked by itself. Pick it if you know it's only a cache." }
+        return nil
+    }
 }
 
 public enum CleanupCatalog {
@@ -65,7 +75,9 @@ public enum CleanupCatalog {
             if name == "Macximesed" || name.hasPrefix(".") { continue }
             let owner = ownership(of: url, ctx: ctx, toolByPath: toolByPath)
             if owner == .system { continue }
-            add("cache:\(name)", "\(name) cache", [url], owner: owner)
+            // By its app's name when the owner is known ("Spotify cache"), else by its folder.
+            let title = if case .app(let app, _) = owner { "\(app) cache" } else { "\(name) cache" }
+            add("cache:\(name)", title, [url], owner: owner)
         }
 
         add("logs:user", "Your app logs and crash reports", children(of: ctx.library.appendingPathComponent("Logs")), owner: .system)
@@ -83,6 +95,11 @@ public enum CleanupCatalog {
             add(
                 "\(tc.tool):cache", "\(tc.tool) download cache", FileManager.default.fileExists(atPath: tc.url.path) ? [tc.url] : [],
                 owner: .tool(tc.tool))
+        }
+        // Two folders of one app (its cache and its updater's) keep their folder name to tell them apart.
+        let titles = Dictionary(grouping: items, by: \.title).mapValues(\.count)
+        for i in items.indices where titles[items[i].title, default: 0] > 1 && items[i].id.hasPrefix("cache:") {
+            items[i].title += " (\(items[i].id.dropFirst(6)))"
         }
         return items
     }

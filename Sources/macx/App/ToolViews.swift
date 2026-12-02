@@ -643,11 +643,15 @@ struct CleanView: View {
                 .disabled(blocked)
                 .accessibilityLabel(item.title)
                 .accessibilityValue(on ? "chosen" : "not chosen")
-                HStack(spacing: 4) {
-                    Text(item.title).font(Fonts.sans(13.5)).foregroundStyle(blocked ? Ink.grey : Ink.text)
-                    InfoButton(
-                        text: blocked ? "In use by \(item.inUseBy ?? "an app"), so it's left alone." : "Belongs to: \(item.owner.label).",
-                        detail: item.paths.map { ProtectionView.short($0.path) }.prefix(6).joined(separator: "\n"))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(item.title).font(Fonts.sans(13.5)).foregroundStyle(blocked ? Ink.grey : Ink.text)
+                        InfoButton(
+                            text: "Belongs to: \(item.owner.label).",
+                            detail: item.paths.map { ProtectionView.short($0.path) }.prefix(6).joined(separator: "\n"))
+                    }
+                    // Why it isn't picked, on the row itself rather than only behind the ⓘ.
+                    if let why = item.holdBack { Text(why).font(Fonts.sans(12)).foregroundStyle(Ink.grey) }
                 }
                 Spacer()
                 Text(formatBytes(item.bytes)).font(Fonts.mono(12))

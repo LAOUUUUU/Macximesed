@@ -137,6 +137,19 @@ struct CleanupCatalogTests {
         #expect(named.map(\.id) == ["cache:BraveSoftware"])
     }
 
+    /// Round 4 item 3: a cache is titled by its app's name, not its folder, and a row says why it isn't picked.
+    @Test func titlesUseTheAppsNameAndRowsSayWhyTheyArentPicked() throws {
+        let home = try makeHome()
+        let items = byID(CleanupCatalog.safe(context(home, running: ["com.spotify.client"])))
+        let spotify = [items["cache:com.spotify.client"]?.title, items["cache:com.spotify.client.installer"]?.title]
+        #expect(spotify.allSatisfy { $0?.hasPrefix("Spotify cache") == true })
+        #expect(Set(spotify).count == 2)  // two folders of one app stay told apart
+        #expect(items["cache:GeoServices"]?.title == "GeoServices cache")
+        #expect(items["cache:com.spotify.client"]?.holdBack?.contains("Spotify is running") == true)
+        #expect(items["cache:GeoServices"]?.holdBack?.contains("Owner unknown") == true)
+        #expect(items["cache:Homebrew"]?.holdBack == nil)
+    }
+
     @Test func usesXcodesCustomDerivedDataLocationWhenSet() throws {
         let home = try makeHome()
         let custom = home.url.appendingPathComponent("Elsewhere/DerivedData")
