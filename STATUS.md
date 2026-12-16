@@ -67,7 +67,9 @@ Known-bad sites, where a download came from, disguised files. Built on branch `c
 - [ ] Coordinator: the live watch's exec-rule lookup is two commits of their own (4276a60 and its review fix abc1160, both touch `Watch.swift`); take both or drop both.
 - [x] Static eval on f810ff7 (2026-12-02, on a GitHub macOS 26.7.2 runner so the live watch didn't need pausing): 17 of 17 attacks flagged (12 dangerous), 0 of 11 installers dangerous, unchanged. The disguise eval passed there too.
 - [x] Real files on Lao's Mac (2026-12-02, Terminal.app, with the built bad-site list): 52 items, none stricter, nothing newly dangerous; only `from-page-script` (low) on 2 downloads ([counts](research/evaluation/real-files-results.md)).
-- [ ] abuse.ch consent: request sent 2026-12-02 through contact.abuse.ch (URLhaus/ThreatFox in the public list, and the MalwareBazaar hashes already in the hash feed; their terms forbid derivative works without consent). It stays pending until Lao clicks the confirmation link abuse.ch emailed; then wait for their answer.
+- [x] abuse.ch consent (asked 2026-12-02, given in writing 2026-12-04) for both the MalwareBazaar hashes in the hash feed and a filtered URLhaus/ThreatFox list, on three conditions: the data files are labelled abuse.ch data, non-commercial, under their Terms of Use and not MIT; one query run or export download per release, with our own Auth-Key; used only for lookups inside Macximesed, never offered as a general-purpose feed. May be withdrawn if the project's scope, data use or commercial status changes (tell them if so).
+- [ ] The live `feed/v1.json` gets the label when the next release rebuilds it.
+- [ ] Add the filtered URLhaus/ThreatFox list to the bad-site list (consented, not built; same conditions).
 - [ ] The first published list comes with the next release (the channel workflow builds it).
 
 ## Check on macOS 27.3 (expected early December 2026)

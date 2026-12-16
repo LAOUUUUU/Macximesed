@@ -10,6 +10,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 - The app now says it needs macOS 13 (it said 15).
+- **abuse.ch data is labelled.** abuse.ch consented (2026-12-04) to the MalwareBazaar hashes in `feed/v1.json`: the file now says they're abuse.ch data, non-commercial, under their terms and not MIT ([DATA-LICENSE.md](DATA-LICENSE.md)), and abuse.ch is queried once per release (other channel runs reuse the published hashes).
 
 ## [0.5.1] - 2026-12-02
 

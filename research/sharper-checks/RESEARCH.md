@@ -49,6 +49,8 @@ And for each new rule: how its false alarms are measured before it ships.
 | **Tranco** top sites | No licence of its own; built from rankings including CC BY-NC data. | Not shipped. (MISP's copy is enough for filtering.) |
 | **Vendor reports** (Unit 42, SentinelOne, Jamf, Malwarebytes, Microsoft) | IOCs published for defenders. | Yes, curated by hand with a link per entry, the same rule as `data/hashes/curated.tsv`. |
 
+**Update 2026-12-04:** abuse.ch consented to both lists, with conditions ([STATUS.md](../../STATUS.md)).
+
 **Note on the existing hash feed:** the same Section 7.3 covers MalwareBazaar, and the public `feed/v1.json` already holds MalwareBazaar-derived hashes (668 at 0.4.0). That predates the current terms page and is outside this job, but it's the same question, so it's in the decisions below.
 
 **2. Where a download came from**
