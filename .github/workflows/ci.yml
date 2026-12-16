@@ -101,16 +101,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Fails if anything newer than macOS 11 is used unguarded, or the binary ends up needing a newer one.
+      # Ad-hoc signed ("-") so it carries the chamber's entitlement for testers.
       - name: Build for macOS 11
-        run: scripts/release/make-cli-only.sh "$RUNNER_TEMP/macx-cli-only.tar.gz"
+        run: scripts/release/make-cli-only.sh "$RUNNER_TEMP/Macximesed-test-macos11-12.tar.gz" -
       - name: Check the archive runs from where it's unpacked
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/unpacked"
-          tar -xzf "$RUNNER_TEMP/macx-cli-only.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP/Macximesed-test-macos11-12.tar.gz" -C "$RUNNER_TEMP/unpacked"
           "$RUNNER_TEMP/unpacked/macx" --version
           "$RUNNER_TEMP/unpacked/macx" scan --top 3
           "$RUNNER_TEMP/unpacked/macx" app | grep -q "no app"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-macos11-12
+          path: |
+            ${{ runner.temp }}/Macximesed-test-macos11-12.tar.gz
+            ${{ runner.temp }}/Macximesed-test-macos11-12.tar.gz.sha256
+          retention-days: 14
 
   sanitizers:
     name: Sanitizer (${{ matrix.sanitizer }})
@@ -173,4 +181,16 @@ jobs:
           path: |
             macx-universal.tar.gz
             macx-universal.tar.gz.sha256
+          retention-days: 14
+      # A disk image of the app to hand to testers on macOS 13 and later. Ad-hoc signed: it isn't a release.
+      - name: Make the test app
+        run: |
+          set -euo pipefail
+          scripts/make-app.sh dist/macx "$RUNNER_TEMP/dmg/Macximesed.app" "$(dist/macx --version)" -
+          ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
+          hdiutil create -volname "Macximesed test" -srcfolder "$RUNNER_TEMP/dmg" -format UDZO "$RUNNER_TEMP/Macximesed-test-app.dmg"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-app
+          path: ${{ runner.temp }}/Macximesed-test-app.dmg
           retention-days: 14
