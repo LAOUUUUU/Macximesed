@@ -229,7 +229,7 @@ public struct ChamberSetup: Sendable {
     /// macOS's tar refuses `..`, absolute paths and writing through symlinks by default. Alpine's package
     /// metadata (dot files at the top) is left out.
     static func untar(_ file: URL, into dir: URL, name: String) throws {
-        let p = Process()
+        let p = Process.fromRootFolder { Process() }
         p.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
         p.arguments = [
             "-xzf", file.path, "-C", dir.path, "--no-same-owner", "--exclude", ".SIGN*", "--exclude", ".PKGINFO", "--exclude", ".*-install",
@@ -237,7 +237,7 @@ public struct ChamberSetup: Sendable {
         ]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        try p.run()
+        try Process.fromRootFolder { try p.run() }
         p.waitUntilExit()
         guard p.terminationStatus == 0 else { throw Problem.unpackFailed(name) }
     }

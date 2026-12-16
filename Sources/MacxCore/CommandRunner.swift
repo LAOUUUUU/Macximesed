@@ -40,6 +40,12 @@ public struct ProcessRunner: CommandRunner {
     }
 
     static func execute(_ executable: String, _ arguments: [String], timeout: TimeInterval, keepStderr: Bool) throws -> CapturedOutput {
+        try Process.fromRootFolder { try launch(executable, arguments, timeout: timeout, keepStderr: keepStderr) }
+    }
+
+    private static func launch(
+        _ executable: String, _ arguments: [String], timeout: TimeInterval, keepStderr: Bool
+    ) throws -> CapturedOutput {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments

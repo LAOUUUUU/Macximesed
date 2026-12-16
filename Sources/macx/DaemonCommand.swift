@@ -18,14 +18,14 @@ struct Daemon: ParsableCommand {
     static let target = "system/\(DaemonPlan.label)"
 
     static func launchctl(_ args: [String]) -> (status: Int32, output: String) {
-        let p = Process()
+        let p = Process.fromRootFolder { Process() }
         p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         p.arguments = args
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe
         p.standardInput = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return (-1, "") }
+        guard (try? Process.fromRootFolder { try p.run() }) != nil else { return (-1, "") }
         let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         p.waitUntilExit()
         return (p.terminationStatus, out)

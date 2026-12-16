@@ -340,7 +340,7 @@ public struct UpdateInstaller: Sendable {
     }
 
     public static func reportedVersion(_ binary: URL) -> String? {
-        let p = Process()
+        let p = Process.fromRootFolder { Process() }
         p.executableURL = binary
         p.arguments = ["--version"]
         var env = ProcessInfo.processInfo.environment
@@ -351,7 +351,7 @@ public struct UpdateInstaller: Sendable {
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return nil }
+        guard (try? Process.fromRootFolder { try p.run() }) != nil else { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
