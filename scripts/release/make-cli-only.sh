@@ -19,9 +19,11 @@ if [ -z "${DEVELOPER_DIR:-}" ]; then
 fi
 xcrun swift --version
 
+# No -warnings-as-errors: a universal build would apply it to the dependencies too, and Xcode 26 warns inside them.
+# CI's test jobs hold Macximesed's own code to it. Using something newer than macOS 11 is an error either way.
 build() {
     MACX_CLI_ONLY=1 xcrun swift build --package-path "$ROOT" --scratch-path "$ROOT/.build-cli" -c release \
-        --arch arm64 --arch x86_64 -Xswiftc -warnings-as-errors -Xlinker -rpath -Xlinker @executable_path "$@"
+        --arch arm64 --arch x86_64 -Xlinker -rpath -Xlinker @executable_path "$@"
 }
 build
 cp "$(build --show-bin-path)/macx" "$WORK/macx"

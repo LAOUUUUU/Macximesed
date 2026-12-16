@@ -376,7 +376,7 @@ Every push and pull request runs these on GitHub-hosted Macs (free for public re
 |---|---|
 | `ci.yml`, lint | `swift format lint --strict` |
 | `ci.yml`, test matrix | **macOS 15** (the oldest GitHub still runs), **macOS 26 Apple silicon**, **macOS 26 Intel**: build with warnings as errors, tests, release build, and a smoke run of every read-only command |
-| `ci.yml`, older macOS | The command line build for macOS 11 and 12 (`scripts/release/make-cli-only.sh`, Xcode 26): warnings are errors, the binary must really start at 11.0, and it runs from the unpacked archive. It runs on macOS 26, so this is a build check, not a test on 11 |
+| `ci.yml`, older macOS | The command line build for macOS 11 and 12 (`scripts/release/make-cli-only.sh`, Xcode 26): the binary must really start at 11.0, and it runs from the unpacked archive. It runs on macOS 26, so this is a build check, not a test on 11 |
 | `ci.yml`, sanitizers | Tests under AddressSanitizer and ThreadSanitizer |
 | `ci.yml`, coverage | Line coverage, shown in the run summary |
 | `ci.yml`, universal | A universal (arm64 + x86_64) `macx`, uploaded as a build artifact with its SHA-256 |
