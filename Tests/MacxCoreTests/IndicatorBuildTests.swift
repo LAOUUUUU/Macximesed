@@ -10,7 +10,7 @@ import Testing
 struct IndicatorBuildTests {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    func build(_ tmp: TempDir) throws -> (IndicatorFeed, String) {
+    func build(_ tmp: TempDir, extra: [String] = []) throws -> (IndicatorFeed, String) {
         let curated = try tmp.file(
             "curated.tsv",
             """
@@ -56,7 +56,7 @@ struct IndicatorBuildTests {
                     "-I", Self.root.appendingPathComponent("scripts/release/make-indicators.py").path, out.path, "--offline",
                     "--curated", curated.path, "--tweetfeed", tweets.path, "--feodo", feodo.path, "--misp-dir", misp.path,
                     "--shared-hosts", shared.path, "--today", "2026-12-01", "--allow-documentation-addresses",
-                ]))
+                ] + extra))
         #expect(r.status == 0, "\(r.stderr)")
         return (try IndicatorFeed.parse(try Data(contentsOf: out)), r.stdout + r.stderr)
     }
@@ -94,5 +94,94 @@ struct IndicatorBuildTests {
         #expect(feed.match(host: "untagged.example") == nil)
         #expect(feed.match(host: "too-old.example") == nil)  // older than six months
         #expect(log.contains("left out"))
+    }
+
+    // MARK: abuse.ch URLhaus and ThreatFox (macOS entries only)
+
+    /// ThreatFox's CSV export: the column names are in a comment, and fields are quoted with a space after each comma.
+    static let threatFox = """
+        ################################################################
+        # ThreatFox IOCs: full data (CSV)                              #
+        ################################################################
+        #
+        # "first_seen_utc", "ioc_id", "ioc_value", "ioc_type", "threat_type", "fk_malware", "malware_alias", "malware_printable", "last_seen_utc", "confidence_level", "reference", "tags", "anonymous", "reporter"
+        "2026-11-20 10:00:00", "1", "stealer.example", "domain", "botnet_cc", "osx.amos", "None", "AMOS", "", "100", "None", "None", "0", "x"
+        "2026-11-20 10:00:00", "2", "203.0.113.90:443", "ip:port", "botnet_cc", "osx.poseidon", "None", "Poseidon Stealer", "", "75", "None", "None", "0", "x"
+        "2026-11-20 10:00:00", "3", "https://drop.example/get, now", "url", "payload_delivery", "js.clearfake", "None", "ClearFake", "", "90", "None", "ClickFix,macOS", "0", "x"
+        "2026-11-20 10:00:00", "4", "windows-c2.example", "domain", "botnet_cc", "win.lumma", "None", "Lumma Stealer", "", "100", "None", "lumma,exe", "0", "x"
+        "2026-11-20 10:00:00", "5", "unsure.example", "domain", "botnet_cc", "osx.amos", "None", "AMOS", "", "40", "None", "None", "0", "x"
+        "2026-11-20 10:00:00", "6", "popular.example", "domain", "botnet_cc", "osx.amos", "None", "AMOS", "", "100", "None", "None", "0", "x"
+
+        """
+
+    static let urlhaus = """
+        ################################################################
+        # URLhaus Database Dump (CSV - recent additions (URLs) only)   #
+        ################################################################
+        #
+        # id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter
+        "1","2026-11-20 10:00:00","http://203.0.113.91/update","online","","malware_download","AMOS,stealer","https://urlhaus.abuse.ch/url/1/","x"
+        "2","2026-11-20 10:00:00","https://files.example/Setup.dmg","offline","","malware_download","None","https://urlhaus.abuse.ch/url/2/","x"
+        "3","2026-11-20 10:00:00","https://files.example/a.exe","online","","malware_download","exe,Mozi","https://urlhaus.abuse.ch/url/3/","x"
+
+        """
+
+    struct Extras: Decodable {
+        struct Source: Decodable { var name: String }
+        var notice: String?
+        var sources: [Source]
+    }
+
+    func abuse(_ tmp: TempDir, threatFox: String, urlhaus: String) throws -> (IndicatorFeed, String, Extras) {
+        let fox = try tmp.file("full.csv", threatFox)
+        let haus = try tmp.file("recent.csv", urlhaus)
+        let (feed, log) = try build(tmp, extra: ["--threatfox", fox.path, "--urlhaus", haus.path])
+        let data = try Data(contentsOf: tmp.url.appendingPathComponent("indicators-v1.json"))
+        return (feed, log, try JSONDecoder().decode(Extras.self, from: data))
+    }
+
+    @Test func listsTheMacEntriesFromThreatFoxAndURLhaus() throws {
+        let (feed, _, _) = try abuse(try TempDir(), threatFox: Self.threatFox, urlhaus: Self.urlhaus)
+        let domain = try #require(feed.match(host: "stealer.example"))
+        #expect(domain.label == .init(family: "AMOS", source: "abuse.ch ThreatFox", confidence: .tracker))
+        #expect(feed.match(ip: "203.0.113.90")?.label.family == "Poseidon Stealer")  // the port is dropped
+        #expect(feed.match(url: "https://drop.example/get,%20now") != nil)  // tagged macOS, with a comma in the link
+        #expect(feed.match(url: "http://203.0.113.91/update")?.label.source == "abuse.ch URLhaus")
+        #expect(feed.match(url: "https://files.example/Setup.dmg") != nil)  // a disk image is Mac malware
+        // Not macOS, not confident enough, or a popular site.
+        #expect(feed.match(host: "windows-c2.example") == nil)
+        #expect(feed.match(host: "unsure.example") == nil)
+        #expect(feed.match(host: "popular.example") == nil)
+        #expect(feed.match(url: "https://files.example/a.exe") == nil)
+    }
+
+    /// The conditions abuse.ch's consent sets for the published file.
+    @Test func labelsTheListAsAbuseChData() throws {
+        let (_, _, extras) = try abuse(try TempDir(), threatFox: Self.threatFox, urlhaus: Self.urlhaus)
+        let notice = try #require(extras.notice)
+        for wanted in ["URLhaus", "ThreatFox", "non-commercial", "https://abuse.ch/terms-of-use/", "MIT", "general-purpose"] {
+            #expect(notice.contains(wanted), "missing \(wanted): \(notice)")
+        }
+        #expect(extras.sources.map(\.name).contains("abuse.ch ThreatFox"))
+        #expect(extras.sources.map(\.name).contains("abuse.ch URLhaus"))
+    }
+
+    @Test func readsTheZippedExport() throws {
+        let tmp = try TempDir()
+        let csv = try tmp.file("zip/full.csv", Self.threatFox)
+        let zip = tmp.url.appendingPathComponent("full.csv.zip")
+        let z = try #require(ProcessRunner.capture("/usr/bin/zip", ["-q", "-j", zip.path, csv.path]))
+        #expect(z.status == 0, "\(z.stderr)")
+        let (feed, _) = try build(tmp, extra: ["--threatfox", zip.path])
+        #expect(feed.match(host: "stealer.example") != nil)
+    }
+
+    /// If abuse.ch changes the columns, the run says so instead of quietly listing nothing.
+    @Test func saysWhenAnExportLooksDifferent() throws {
+        let (feed, log, extras) = try abuse(try TempDir(), threatFox: "# nothing we know\n1,2,3\n", urlhaus: "<html>401</html>\n")
+        #expect(log.contains("::warning::abuse.ch ThreatFox"))
+        #expect(log.contains("::warning::abuse.ch URLhaus"))
+        #expect(extras.notice == nil)
+        #expect(feed.match(host: "amos-panel.example") != nil)  // the rest of the list is still built
     }
 }

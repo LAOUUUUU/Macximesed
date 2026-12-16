@@ -12,7 +12,7 @@ public struct IndicatorFeed: SignedFeed {
     public enum Confidence: String, Codable, Sendable {
         /// From a published report on macOS malware, added by hand with its link.
         case curated
-        /// From abuse.ch's SSL Blacklist (botnet servers seen by their certificates).
+        /// From a reviewed threat tracker: abuse.ch Feodo Tracker, URLhaus or ThreatFox.
         case tracker
         /// From a community list (TweetFeed): useful, but noisier, so it never decides on its own.
         case community

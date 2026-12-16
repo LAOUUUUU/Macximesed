@@ -7,5 +7,7 @@ Entries whose `source` starts with `MalwareBazaar` are data from [abuse.ch](http
 
 abuse.ch consented to Macximesed publishing them (2026-12-04) for lookups inside Macximesed. This is not a general-purpose feed: if you want the data, get it from [abuse.ch](https://abuse.ch) under your own account.
 
-## `feed/indicators-v1.json`
-Each source and its licence is listed inside the file and in the README under *Bad-site list*.
+## `feed/indicators-v1.json`: URLhaus and ThreatFox entries are abuse.ch data
+Entries whose source is `abuse.ch URLhaus` or `abuse.ch ThreatFox` are data from [abuse.ch](https://abuse.ch), on the same terms as above: non-commercial use only, the [abuse.ch Terms of Use](https://abuse.ch/terms-of-use/), not MIT, and published for lookups inside Macximesed only.
+
+The other sources and their licences are listed inside the file and in the README under *Bad-site list*.

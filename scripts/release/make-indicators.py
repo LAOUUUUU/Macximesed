@@ -7,8 +7,13 @@ Sources, all allowed in a public repo and a free app (research/sharper-checks/RE
   2. TweetFeed (CC0-1.0, github.com/0xDanielLopez/TweetFeed): the last 6 months, only domain/url/ip rows tagged as
      malware, C2, stealer, ClickFix or a macOS family. Confidence "community" (macx: medium, never decides alone).
   3. abuse.ch Feodo Tracker (CC0): botnet C2 addresses. Confidence "tracker" (macx: high). (abuse.ch's SSL Blacklist IP
-     list, also CC0, was retired on 2025-01-03.) URLhaus and ThreatFox aren't used: their terms forbid derivative works
-     without abuse.ch's written consent.
+     list, also CC0, was retired on 2025-01-03.)
+  4. abuse.ch URLhaus (links added in the last 30 days) and ThreatFox (the last 6 months, confidence 75 or more):
+     macOS entries only. Confidence "tracker". Needs an abuse.ch Auth-Key in ABUSECH_KEY; without one they're left out.
+
+abuse.ch consented (2026-12-04) to 4 on these conditions: the file says their data is theirs, non-commercial and not MIT
+(NOTICE, DATA-LICENSE.md); one export download per release (channel.yml only runs this for a release); and lookups
+inside Macximesed only, not a general-purpose feed. Don't widen any of that without asking them.
 
 Left out so the list can't cause false alarms:
   - any domain that is, or is under, a popular or well-known site (MISP warninglists, CC0: Tranco top 10k, Google,
@@ -18,7 +23,7 @@ Left out so the list can't cause false alarms:
 Names, links and addresses are written in the same normal form macx looks them up in (IndicatorFeed.swift).
 The workflow puts this file's SHA-256 into the signed channel, so the list can't be changed on its own.
 """
-import argparse, csv, datetime, io, ipaddress, json, os, re, sys, urllib.parse, urllib.request
+import argparse, csv, datetime, io, ipaddress, json, os, re, sys, urllib.parse, urllib.request, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TWEETFEED = "https://raw.githubusercontent.com/0xDanielLopez/TweetFeed/master/year.csv"
@@ -32,6 +37,18 @@ MAC_FAMILIES = ["amos", "atomic", "macsync", "odyssey", "shub", "banshee", "pose
 # Dynamic-DNS providers: every subdomain is someone else's, like the platforms in shared-hosts.txt.
 MISP_SHARED = ["dynamic-dns"]
 MAX_ENTRIES = 50000
+# The Auth-Key is part of the address, so an address is never printed.
+URLHAUS = "https://urlhaus-api.abuse.ch/v2/files/exports/{}/recent.csv"
+THREATFOX = "https://threatfox-api.abuse.ch/v2/files/exports/{}/full.csv.zip"
+KEY = os.environ.get("ABUSECH_KEY", "")
+NOTICE = ("Entries whose source is abuse.ch URLhaus or abuse.ch ThreatFox are abuse.ch data (https://abuse.ch), for "
+          "non-commercial use only, subject to the abuse.ch Terms of Use (https://abuse.ch/terms-of-use/). They are not "
+          "covered by Macximesed's MIT licence. Published for lookups inside Macximesed, not as a general-purpose feed.")
+# What marks an abuse.ch entry as macOS malware, compared without spaces, hyphens or underscores.
+MAC_WORDS = {"amos", "atomic", "atomicstealer", "macsync", "macsyncstealer", "odyssey", "odysseystealer", "shub",
+             "shubstealer", "banshee", "poseidon", "poseidonstealer", "pamstealer", "cuckoo", "cuckoostealer",
+             "macstealer", "macos", "osx", "macho", "applescript", "osascript"}
+THREATFOX_CONFIDENCE = 75
 
 p = argparse.ArgumentParser()
 p.add_argument("out")
@@ -40,11 +57,17 @@ p.add_argument("--shared-hosts", default=os.path.join(ROOT, "data/indicators/sha
 p.add_argument("--never", default=os.path.join(ROOT, "data/indicators/never.txt"))
 p.add_argument("--tweetfeed", default=TWEETFEED, help="file or https URL")
 p.add_argument("--feodo", default=FEODO, help="file or https URL")
+p.add_argument("--urlhaus", help="file or https URL of URLhaus recent.csv")
+p.add_argument("--threatfox", help="file or https URL of ThreatFox full.csv or full.csv.zip")
 p.add_argument("--misp-dir", help="folder with <list>/list.json (instead of downloading them)")
 p.add_argument("--offline", action="store_true", help="read only local files; a source given as a URL is skipped")
 p.add_argument("--today", help="YYYY-MM-DD, for tests")
 p.add_argument("--allow-documentation-addresses", action="store_true", help="for tests: keep RFC 5737 addresses")
 a = p.parse_args()
+if KEY and not a.offline:
+    a.urlhaus, a.threatfox = a.urlhaus or URLHAUS.format(KEY), a.threatfox or THREATFOX.format(KEY)
+elif not a.offline and not (a.urlhaus or a.threatfox):
+    print("ABUSECH_KEY isn't set: URLhaus and ThreatFox left out", file=sys.stderr)
 today = datetime.datetime.strptime(a.today, "%Y-%m-%d") if a.today else datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
 def fetch(src, label, required=False):
@@ -56,6 +79,7 @@ def fetch(src, label, required=False):
             req = urllib.request.Request(src, headers={"User-Agent": "macximesed-feed"})
             return urllib.request.urlopen(req, timeout=90).read()
         except Exception as e:
+            e = str(e).replace(KEY, "<key>") if KEY else e
             if required:
                 sys.exit(f"{label}: couldn't download ({e}). Not building a list without it: it keeps popular sites out.")
             print(f"{label}: couldn't download ({e}), left out", file=sys.stderr)
@@ -247,6 +271,63 @@ if raw:
         if isinstance(e, dict) and e.get("ip_address"):
             add("ip", e["ip_address"], label(e.get("malware") or "botnet C2", "abuse.ch Feodo Tracker", "tracker"), "Feodo Tracker")
 
+# 4. abuse.ch URLhaus and ThreatFox, macOS entries only.
+def mac_word(values):
+    """The first of these values that names macOS malware, as written; None when none does."""
+    return next((v.strip() for v in values if re.sub(r"[ _-]", "", v.strip().lower()) in MAC_WORDS), None)
+
+def export_rows(src, name, needed):
+    """The rows of an abuse.ch CSV export as dicts. Its column names are in a comment line; if they aren't there any
+    more, say so loudly rather than list nothing without a word."""
+    if not src:
+        return []
+    raw = fetch(src, f"abuse.ch {name}")
+    if raw is None:
+        if not a.offline:
+            print(f"::warning::abuse.ch {name} wasn't downloaded, so nothing from it is listed")
+        return []
+    try:
+        if raw.startswith(b"PK"):
+            z = zipfile.ZipFile(io.BytesIO(raw))
+            member = next(i for i in z.infolist() if i.filename.endswith(".csv") and i.file_size < 200_000_000)
+            raw = z.read(member)
+    except (zipfile.BadZipFile, StopIteration):
+        raw = b""
+    columns, data = None, []
+    for line in raw.decode("utf-8", "replace").splitlines():
+        if line.startswith("#"):
+            fields = next(csv.reader([line.lstrip("# ")], skipinitialspace=True), [])
+            if needed <= set(fields):
+                columns = fields
+        elif line.strip():
+            data.append(line)
+    rows = [dict(zip(columns, r)) for r in csv.reader(data, skipinitialspace=True) if len(r) == len(columns)] if columns else []
+    if not rows:
+        print(f"::warning::abuse.ch {name}: the export doesn't look as expected, so nothing from it is listed")
+    return rows
+
+for row in export_rows(a.threatfox, "ThreatFox", {"ioc_value", "ioc_type", "fk_malware", "confidence_level", "tags"}):
+    family, malware = row.get("malware_printable", ""), row["fk_malware"]
+    mac = mac_word(row["tags"].split(",") + row.get("malware_alias", "").split(",") + [family])
+    if not (malware.startswith("osx.") or mac):
+        continue
+    if not row["confidence_level"].isdigit() or int(row["confidence_level"]) < THREATFOX_CONFIDENCE:
+        continue
+    kind, value = row["ioc_type"], row["ioc_value"]
+    if kind == "ip:port":
+        kind, value = "ip", value.rsplit(":", 1)[0]
+    if kind not in ("domain", "url", "ip"):
+        continue
+    if family in ("", "None", "Unknown malware"):
+        family = mac or malware
+    add(kind, value, label(family, "abuse.ch ThreatFox", "tracker"), "ThreatFox")
+
+for row in export_rows(a.urlhaus, "URLhaus", {"url", "tags"}):
+    mac = mac_word(row["tags"].split(","))
+    installer = urllib.parse.urlsplit(row["url"]).path.lower().endswith((".dmg", ".pkg")) if "://" in row["url"] else False
+    if mac or installer:
+        add("url", row["url"], label(mac or "macOS malware", "abuse.ch URLhaus", "tracker"), "URLhaus")
+
 total = len(domains) + len(urls) + len(ips)
 if total > MAX_ENTRIES:
     sys.exit(f"{total} entries is over the {MAX_ENTRIES} cap: the root watch keeps the list in memory. Tighten the filters.")
@@ -265,6 +346,11 @@ out = {
     "urls": dict(sorted(urls.items())),
     "ips": dict(sorted(ips.items())),
 }
+used = {labels[i]["source"] for table in (domains, urls, ips) for i in table.values()}
+for name, home in (("abuse.ch URLhaus", "https://urlhaus.abuse.ch/"), ("abuse.ch ThreatFox", "https://threatfox.abuse.ch/")):
+    if name in used:
+        out["sources"].append({"name": name, "licence": "abuse.ch Terms of Use: non-commercial, not MIT", "url": home})
+        out["notice"] = NOTICE
 os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
 with open(a.out, "w") as f:
     json.dump(out, f, sort_keys=True, separators=(",", ":"))

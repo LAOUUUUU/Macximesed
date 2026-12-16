@@ -69,7 +69,8 @@ Known-bad sites, where a download came from, disguised files. Built on branch `c
 - [x] Real files on Lao's Mac (2026-12-02, Terminal.app, with the built bad-site list): 52 items, none stricter, nothing newly dangerous; only `from-page-script` (low) on 2 downloads ([counts](research/evaluation/real-files-results.md)).
 - [x] abuse.ch consent (asked 2026-12-02, given in writing 2026-12-04) for both the MalwareBazaar hashes in the hash feed and a filtered URLhaus/ThreatFox list, on three conditions: the data files are labelled abuse.ch data, non-commercial, under their Terms of Use and not MIT; one query run or export download per release, with our own Auth-Key; used only for lookups inside Macximesed, never offered as a general-purpose feed. May be withdrawn if the project's scope, data use or commercial status changes (tell them if so).
 - [ ] The live `feed/v1.json` gets the label when the next release rebuilds it.
-- [ ] Add the filtered URLhaus/ThreatFox list to the bad-site list (consented, not built; same conditions).
+- [x] URLhaus and ThreatFox macOS entries in the bad-site list (2026-12-16, `make-indicators.py`; same conditions).
+- [ ] At the next release, read the channel run's log: the URLhaus and ThreatFox parsing was written without a key, so it has never seen a real export. It warns if the columns differ.
 - [ ] The first published list comes with the next release (the channel workflow builds it).
 
 ## Check on macOS 27.3 (expected early December 2026)
