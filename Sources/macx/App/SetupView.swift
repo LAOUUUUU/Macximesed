@@ -7,7 +7,7 @@ import SwiftUI
 /// The first-run setup (research/app-onboarding/RESEARCH.md): welcome, Full Disk Access, the background watch,
 /// notifications, extras, ready. Every check is live; every step can be skipped and redone from Settings.
 struct SetupView: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
     let finish: () -> Void
 
     @State private var step = 0
@@ -333,7 +333,7 @@ struct SetupView: View {
     }
 
     func textButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).foregroundStyle(Ink.grey) }.buttonStyle(.plain).focusEffectDisabled()
+        Button(action: action) { Text(title).foregroundStyle(Ink.grey) }.buttonStyle(.plain).noFocusRing()
     }
 
     func applyExtras() {
@@ -390,7 +390,7 @@ struct LiveCheck: View {
             .opacity(state == .waiting && !reduceMotion ? (breathe ? 1 : 0.4) : 1)
             .animation(.easeOut(duration: 0.25), value: state == .done)
             .onAppear { startBreathing() }
-            .onChange(of: state) { startBreathing() }
+            .onChange(of: state) { _ in startBreathing() }
             Text(word).font(Fonts.sans(14)).contentTransition(.opacity).animation(.easeOut(duration: 0.25), value: word)
             Spacer()
             if let trailing { Text(trailing).font(Fonts.mono(11)).foregroundStyle(Ink.grey) }

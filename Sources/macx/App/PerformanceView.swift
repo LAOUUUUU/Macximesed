@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// Performance: what's using the Mac and whether it's throttling, Boost, the reversible tweaks, and games.
 /// Every action runs the app's own `macx` (the same code as `macx top`, `boost`, `tune` and `games`).
 struct PerformanceView: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
     @State private var uses: [CPUUse] = []
     @State private var level = ThermalLevel.current
     @State private var pressure = ThermalPressure.current()

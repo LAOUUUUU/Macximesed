@@ -93,6 +93,9 @@ public struct LogSettings: Sendable, Equatable {
 }
 
 public enum LogLine {
+    /// Thread-safe, and unlike `Date.formatted` it exists on macOS 11.
+    nonisolated(unsafe) private static let iso = ISO8601DateFormatter()
+
     /// `2026-11-24T10:00:00Z DEBUG cli[42] update: checked`, one line per entry.
     public static func format(
         time: Date, level: LogLevel, role: LogRole, pid: Int32, category: String, message: String, homes: [String]
@@ -101,7 +104,7 @@ public enum LogLine {
         for home in homes.filter({ $0.count > 1 }).sorted(by: { $0.count > $1.count }) { m = tilde(m, home: home) }
         // An entry can't make another one: newlines are written as \n.
         m = m.replacingOccurrences(of: "\r", with: "\\r").replacingOccurrences(of: "\n", with: "\\n")
-        return "\(time.formatted(.iso8601)) \(level.name.uppercased()) \(role.rawValue)[\(pid)] \(category): \(m)\n"
+        return "\(iso.string(from: time)) \(level.name.uppercased()) \(role.rawValue)[\(pid)] \(category): \(m)\n"
     }
 
     /// Every spelling of each home a path in a log or crash might use: as given, its real path (realpath keeps

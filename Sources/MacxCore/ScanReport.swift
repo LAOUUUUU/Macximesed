@@ -6,12 +6,17 @@ public struct ScanReport: Sendable, Equatable {
     public var topProcesses: [ProcessSample]
     public var disk: DiskUsage?
     public var thermal: ThermalLevel
+    /// Set when this Mac is missing Apple's security updates (`SecurityReleases.warning`).
+    public var systemUpdate: String?
 
-    public init(protections: Protections, topProcesses: [ProcessSample], disk: DiskUsage?, thermal: ThermalLevel) {
+    public init(
+        protections: Protections, topProcesses: [ProcessSample], disk: DiskUsage?, thermal: ThermalLevel, systemUpdate: String? = nil
+    ) {
         self.protections = protections
         self.topProcesses = topProcesses
         self.disk = disk
         self.thermal = thermal
+        self.systemUpdate = systemUpdate
     }
 
     public static func collect(using runner: CommandRunner = ProcessRunner(), topLimit: Int = 10) -> ScanReport {
@@ -19,13 +24,15 @@ public struct ScanReport: Sendable, Equatable {
             protections: .check(using: runner),
             topProcesses: ProcessSample.top(ProcessSample.sample(using: runner), limit: topLimit),
             disk: .startupVolume(),
-            thermal: .current
+            thermal: .current,
+            systemUpdate: SecurityReleases.load().warning(for: ProcessInfo.processInfo.operatingSystemVersion)
         )
     }
 
     /// Plain-language problems worth acting on.
     public var warnings: [String] {
         var out: [String] = []
+        if let systemUpdate { out.append(systemUpdate) }
         let named: [(String, ProtectionState)] = [
             ("SIP", protections.sip), ("Gatekeeper", protections.gatekeeper),
             ("FileVault", protections.fileVault), ("Firewall", protections.firewall),

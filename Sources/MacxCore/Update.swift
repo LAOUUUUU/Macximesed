@@ -51,6 +51,8 @@ public struct UpdateChannel: Codable, Sendable, Equatable {
         /// The whole app, signed on CI with the release certificate (`Macximesed-X.Y.Z-app.tar.gz`). Installs from
         /// the .pkg or .dmg update with it; older clients ignore it.
         public var app: Asset?
+        /// The command line build for macOS 11 and 12, which the full one doesn't start on.
+        public var commandLineOnly: Asset?
     }
 
     public struct Asset: Codable, Sendable, Equatable {
@@ -82,6 +84,8 @@ public struct UpdateChannel: Codable, Sendable, Equatable {
     public var hashFeed: Feed?
     /// The bad-site list (`feed/indicators-v1.json`), trusted the same way. Older files don't have it.
     public var indicatorFeed: Feed?
+    /// Apple's newest security releases, to replace the list built into older copies of macx.
+    public var securityReleases: SecurityReleases?
     /// Absent in stable files. A file that says anything else (a beta file) is never read as the stable channel.
     public var channel: String?
 
@@ -98,7 +102,7 @@ public struct UpdateChannel: Codable, Sendable, Equatable {
 
 public enum UpdateError: Error, Equatable, CustomStringConvertible {
     case badSignature, badChannel, hashMismatch, notAProgram, versionMismatch, notNewer
-    case needsUser, signingIdentityMissing, identityChanged, appSignatureInvalid, betaNotOpen
+    case needsUser, signingIdentityMissing, identityChanged, appSignatureInvalid, betaNotOpen, betaNeedsFullBuild
     case download(String)
 
     public var description: String {
@@ -115,6 +119,7 @@ public enum UpdateError: Error, Equatable, CustomStringConvertible {
         case .identityChanged: "after the update macOS would have seen a different app, so the previous version was put back"
         case .appSignatureInvalid: "the downloaded app's signature didn't check out, so it wasn't installed"
         case .betaNotOpen: "the beta channel isn't open yet (its signing key hasn't been set up), so you stay on stable"
+        case .betaNeedsFullBuild: "beta builds need macOS 13 or later, so you stay on stable"
         case .download(let m): "the download failed: \(m)"
         }
     }
@@ -189,7 +194,10 @@ public struct UpdateState: Codable, Sendable, Equatable {
     }
 
     /// Beta needs a beta key to check its file against; without one there's nothing it could install.
-    public mutating func switchChannel(to new: ReleaseChannel, betaKeys: [Data] = UpdateKeys.beta) throws {
+    public mutating func switchChannel(
+        to new: ReleaseChannel, betaKeys: [Data] = UpdateKeys.beta, commandLineOnly: Bool = Requirements.commandLineOnly
+    ) throws {
+        if new == .beta, commandLineOnly { throw UpdateError.betaNeedsFullBuild }
         if new == .beta, betaKeys.isEmpty { throw UpdateError.betaNotOpen }
         channel = new
     }
@@ -245,9 +253,10 @@ public struct UpdateDecision: Sendable, Equatable {
 
     /// The stable file always counts (its security floor applies on beta too); the beta file only on beta Macs.
     /// A newer stable wins over a dev build on an older base; otherwise a beta Mac gets the newest dev build.
-    public static func decide(stable c: UpdateChannel?, beta b: BetaChannel?, installed: BuildVersion, state: UpdateState, now: Date)
-        -> UpdateDecision
-    {
+    public static func decide(
+        stable c: UpdateChannel?, beta b: BetaChannel?, installed: BuildVersion, state: UpdateState, now: Date,
+        commandLineOnly: Bool = Requirements.commandLineOnly
+    ) -> UpdateDecision {
         var warnings: [String] = []
         var stableTarget: UpdateTarget?
         var floorReason: String?
@@ -261,9 +270,13 @@ public struct UpdateDecision: Sendable, Equatable {
                         "The update file is out of date (it expired \(ISO8601DateFormatter().string(from: c.expires))), so it can't force an update."
                     )
                 }
-                if let latest = SemVer(c.latest.version), BuildVersion.release(latest).replaces(installed) {
+                // The build for macOS 11 and 12 takes only its own download: the full one wouldn't start there.
+                let asset =
+                    commandLineOnly ? c.latest.commandLineOnly : UpdateChannel.Asset(url: c.latest.url, sha256: c.latest.sha256)
+                if let asset, let latest = SemVer(c.latest.version), BuildVersion.release(latest).replaces(installed) {
                     stableTarget = UpdateTarget(
-                        version: .release(latest), url: c.latest.url, sha256: c.latest.sha256, beta: false, app: c.latest.app)
+                        version: .release(latest), url: asset.url, sha256: asset.sha256, beta: false,
+                        app: commandLineOnly ? nil : c.latest.app)
                     if !stale, let floor = c.minimumSafe, let f = SemVer(floor.version), installed.base < f { floorReason = floor.reason }
                 }
             }
@@ -274,7 +287,7 @@ public struct UpdateDecision: Sendable, Equatable {
         }
 
         var betaTarget: UpdateTarget?
-        if state.channel == .beta, let b {
+        if state.channel == .beta, !commandLineOnly, let b {
             if b.sequence < state.betaSequence {
                 warnings.append("The beta file is older than one macx has already seen, so it was ignored (a rollback attempt?).")
             } else if now > b.expires {
@@ -384,6 +397,8 @@ public struct UpdateInstaller: Sendable {
             let head = try? FileHandle(forReadingFrom: binary).read(upToCount: 4096), !MachO.architectures(of: head).isEmpty
         else { throw UpdateError.notAProgram }
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+        // The macOS 11 build comes with Swift's concurrency library, which it needs even to say its version.
+        let library = Self.companion(in: listing, from: tgz, to: out)
         guard let reported = versionOf(binary), v.matches(reported: reported) else { throw UpdateError.versionMismatch }
 
         // Copy next to the target, then rename over it: the swap is atomic, and on any failure the old binary stays.
@@ -400,6 +415,16 @@ public struct UpdateInstaller: Sendable {
             try? fm.removeItem(at: previous)
             try? fm.copyItem(at: target, to: previous)
         }
+        // Before the program that needs it. An app never has one: the full build starts at macOS 13, which has it.
+        if let library, bundle == nil {
+            let new = dir.appendingPathComponent(".\(library.lastPathComponent).new-\(UUID().uuidString)")
+            try fm.copyItem(at: library, to: new)
+            guard rename(new.path, dir.appendingPathComponent(library.lastPathComponent).path) == 0 else {
+                try? fm.removeItem(at: new)
+                try? fm.removeItem(at: staged)
+                throw UpdateError.download("couldn't put \(library.lastPathComponent) next to \(target.path)")
+            }
+        }
         guard rename(staged.path, target.path) == 0 else {
             try? fm.removeItem(at: staged)
             throw UpdateError.download("couldn't replace \(target.path)")
@@ -415,6 +440,21 @@ public struct UpdateInstaller: Sendable {
             }
             throw UpdateError.identityChanged
         }
+    }
+
+    /// The one library a release may ship beside `macx`, unpacked next to it when the archive has it: a plain
+    /// top-level file with that exact name, and a real binary.
+    static func companion(in listing: String, from archive: URL, to folder: URL) -> URL? {
+        let name = "libswift_Concurrency.dylib"
+        guard let member = listing.split(separator: "\n").map(String.init).first(where: { $0 == name || $0 == "./" + name }) else {
+            return nil
+        }
+        _ = try? ProcessRunner().run("/usr/bin/tar", ["-xzf", archive.path, "-C", folder.path, member])
+        let file = folder.appendingPathComponent(name)
+        guard (try? FileManager.default.attributesOfItem(atPath: file.path))?[.type] as? FileAttributeType == .typeRegular,
+            let head = try? FileHandle(forReadingFrom: file).read(upToCount: 4096), !MachO.architectures(of: head).isEmpty
+        else { return nil }
+        return file
     }
 
     /// The update for an app signed with the release certificate (from the .pkg or .dmg): the user doesn't have

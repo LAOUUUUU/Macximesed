@@ -63,6 +63,7 @@ struct Daemon: ParsableCommand {
         @Option(help: "How much it writes to its log: trace, debug, info, warning or error.") var logLevel: String = "info"
 
         func run() throws {
+            if let why = Requirements.liveWatch() { throw UserError(why) }
             try requireRoot("install")
             guard let exe = Responsibility.executablePath.map({ URL(fileURLWithPath: $0).resolvingSymlinksInPath() }) else {
                 throw UserError("Can't find macx's own path.")

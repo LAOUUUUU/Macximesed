@@ -6,7 +6,7 @@
 [![Downloads](https://img.shields.io/github/downloads/LAOUUUUU/Macximesed/total)](https://github.com/LAOUUUUU/Macximesed/releases)
 [![Views](https://hits.sh/github.com/LAOUUUUU/Macximesed.svg?label=views)](https://hits.sh/github.com/LAOUUUUU/Macximesed/)
 [![License: MIT](https://img.shields.io/github/license/LAOUUUUU/Macximesed)](LICENSE)
-![macOS 15+](https://img.shields.io/badge/macOS-15%2B-black?logo=apple)
+![macOS 11+](https://img.shields.io/badge/macOS-11%2B-black?logo=apple)
 ![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/gKthUMyZgH)
 
@@ -22,13 +22,30 @@ Squeeze more speed out of macOS and catch stealer-style malware (like AMOS, the 
 It does not replace XProtect: keep that on. Without Apple's restricted Endpoint Security entitlement it can't block a program *before* it starts, only catch it as it happens. The full reasoning is in [research/macximesed-v1/RESEARCH.md](research/macximesed-v1/RESEARCH.md).
 
 ## Requirements
-- macOS 15 or later on Apple Silicon. Developed on macOS 27.
+- macOS 13 or later for everything. macOS 11 and 12 get the command line only (see below). Developed on macOS 27; releases are tested on macOS 15 and 26, so **11 to 14 are built for but not yet tested on a real Mac**.
 - Xcode 16 or later (Swift 6), or just the Command Line Tools: `scripts/install.sh` builds through `scripts/swift.sh`, which picks an installed SDK that can build the app (the macOS 27.2 SDK's SwiftUI needs a macro the Command Line Tools don't ship).
 
 ## Install
 **From a release:** download `Macximesed-X.Y.Z.pkg` from the [releases page](https://github.com/LAOUUUUU/Macximesed/releases) and open it. It puts the app in your `~/Applications` and `macx` in `~/.local/bin`, then opens the first-run setup (Full Disk Access and the background watch). There's also a `.dmg` to drag the app into Applications yourself. Macximesed isn't notarized by Apple, so macOS blocks the first open: click **Done**, then **Open Anyway** in System Settings > Privacy & Security (see *Install a release*).
 
-**From source:**
+### Which macOS gets what
+| macOS | What you get | What's missing |
+|---|---|---|
+| 15 and later | Everything | |
+| 14 | Everything | |
+| 13 | Everything | Sending a bug report (copy or save it instead) |
+| 12 | Command line: `scan`, `check`, `guard`, `clean`, `apps`, `persist`, the chamber | The app, the live watch and background watch, login items in `persist` |
+| 11 | Command line, as on 12 | Also the chamber |
+
+The live watch reads Apple's `eslogger`, which first shipped in macOS 13.
+
+**macOS 11 and 12:** download `macx-vX.Y.Z-macos11-cli.tar.gz` and its `.sha256` from the [releases page](https://github.com/LAOUUUUU/Macximesed/releases) (from 0.6.0). Check it, unpack it and keep the files together:
+```bash
+shasum -a 256 -c macx-*-macos11-cli.tar.gz.sha256 && mkdir -p ~/.local/bin && tar -xzf macx-*-macos11-cli.tar.gz -C ~/.local/bin && xattr -dr com.apple.quarantine ~/.local/bin/macx ~/.local/bin/libswift_Concurrency.dylib 2>/dev/null; ~/.local/bin/macx scan
+```
+`macx update` on these versions only ever takes the command line download.
+
+**From source** (macOS 13 or later, with a current Xcode or Command Line Tools):
 ```bash
 scripts/install.sh
 ```
@@ -181,7 +198,7 @@ swift build -c release
 ## Commands
 | Command | What it does | Needs root |
 |---|---|---|
-| `macx scan [--top N]` | Read-only report: SIP, Gatekeeper, FileVault and firewall state; heat/throttling; disk use; the N busiest processes (default 10). Changes nothing. | No |
+| `macx scan [--top N]` | Read-only report: SIP, Gatekeeper, FileVault and firewall state; heat/throttling; disk use; the N busiest processes (default 10); and whether this macOS is missing Apple's security updates. Changes nothing. | No |
 | `macx clean --dry-run` | Lists the Safe cleanup items with their IDs and sizes. Changes nothing. | No |
 | `macx clean [--only ID ...] [--include-unknown] [--include-in-use] [-y]` | Moves the chosen items into the undo folder: by default every item with a known owner that isn't in use. Asks first unless `-y`. Also lists developer storage it doesn't move (simulators, Xcode archives, iPhone backups with Full Disk Access). | No |
 | `macx clean --schedule on\|off\|status` | **Weekly clean:** a per-user launch agent runs the Safe clean every Sunday at 03:30 and deletes for good what a weekly clean moved more than 14 days ago (never your own cleans). Only the installed app can schedule itself. | No |
@@ -358,7 +375,8 @@ Every push and pull request runs these on GitHub-hosted Macs (free for public re
 | Workflow | What it checks |
 |---|---|
 | `ci.yml`, lint | `swift format lint --strict` |
-| `ci.yml`, test matrix | **macOS 15** (oldest supported), **macOS 26 Apple silicon**, **macOS 26 Intel**: build with warnings as errors, tests, release build, and a smoke run of every read-only command |
+| `ci.yml`, test matrix | **macOS 15** (the oldest GitHub still runs), **macOS 26 Apple silicon**, **macOS 26 Intel**: build with warnings as errors, tests, release build, and a smoke run of every read-only command |
+| `ci.yml`, older macOS | The command line build for macOS 11 and 12 (`scripts/release/make-cli-only.sh`, Xcode 26): warnings are errors, the binary must really start at 11.0, and it runs from the unpacked archive. It runs on macOS 26, so this is a build check, not a test on 11 |
 | `ci.yml`, sanitizers | Tests under AddressSanitizer and ThreadSanitizer |
 | `ci.yml`, coverage | Line coverage, shown in the run summary |
 | `ci.yml`, universal | A universal (arm64 + x86_64) `macx`, uploaded as a build artifact with its SHA-256 |
@@ -366,6 +384,9 @@ Every push and pull request runs these on GitHub-hosted Macs (free for public re
 | `release.yml` | On a `v*.*.*` tag: checks the tag matches `macx --version`, tests, builds the universal binary and publishes a GitHub release with notes from this CHANGELOG |
 
 Dependabot keeps the pinned action SHAs and the Swift package up to date, through pull requests to `dev`.
+
+## Missing security updates
+Macximesed can't fix Apple's security bugs; only Apple's updates do. `macx scan` and the app's Protection page say when your Mac doesn't have them: behind the newest release for your macOS version, or on a version that Apple's latest round of updates left out (14 and older, as of 14 December 2026). The list is built in ([data/security-releases.json](data/security-releases.json)) and a newer one in the signed update channel replaces it, so nothing extra is downloaded and nothing about your Mac is sent.
 
 ## Malware hash feed
 A list of SHA-256 hashes of known macOS malware, published on GitHub Pages at `feed/v1.json`. The signed update channel lists the feed's hash, so macx only accepts the exact feed that was signed. The daily update check (and `macx update`) downloads it into `~/Library/Application Support/Macximesed/hashfeed.json`, and from then on it's checked offline:
@@ -399,6 +420,7 @@ Each [release](https://github.com/LAOUUUUU/Macximesed/releases) has, all univers
 | `Macximesed-X.Y.Z.pkg` | The installer. Puts `Macximesed.app` in **your** `~/Applications` and links `~/.local/bin/macx`, both owned by you, so updates install without an administrator password. Then it opens first-run setup. It asks for your password because Installer always does; it installs nothing outside your home folder (the payload passes through `/Library/Application Support/Macximesed/staging` and is moved out). It doesn't install the background watch: that only works once Full Disk Access is on, so setup does it. |
 | `Macximesed-X.Y.Z.dmg` | The app, to drag into Applications. Add the command yourself if you want it: `ln -s /Applications/Macximesed.app/Contents/MacOS/macx ~/.local/bin/macx`. |
 | `macx-vX.Y.Z-macos-universal.tar.gz` | The bare command-line tool. |
+| `macx-vX.Y.Z-macos11-cli.tar.gz` | The command line for macOS 11 and 12 (see *Which macOS gets what*). |
 | `Macximesed-X.Y.Z-app.tar.gz` | The signed app on its own. The updater uses it; you don't need it. |
 
 **Signing.** The app in the .pkg and .dmg is signed on GitHub with Macximesed's own certificate, *Macximesed Release Signing*. It isn't Apple's ($99 a year), so macOS blocks the first open with *"Apple could not verify..."*. Click **Done**, open System Settings > Privacy & Security, click **Open Anyway** next to the message, and open it again. Right-click > Open no longer gets past this on current macOS. Because the certificate never changes, macOS keeps the app's Full Disk Access across updates.

@@ -36,7 +36,7 @@ cat > "$WORK/distribution.xml" <<XML
     <title>Macximesed $VERSION</title>
     <options customize="never" require-scripts="true" hostArchitectures="arm64,x86_64"/>
     <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
-    <allowed-os-versions><os-version min="15.0"/></allowed-os-versions>
+    <allowed-os-versions><os-version min="13.0"/></allowed-os-versions>
     <choices-outline><line choice="default"><line choice="dev.macximesed.pkg"/></line></choices-outline>
     <choice id="default"/>
     <choice id="dev.macximesed.pkg" visible="false"><pkg-ref id="dev.macximesed.pkg"/></choice>

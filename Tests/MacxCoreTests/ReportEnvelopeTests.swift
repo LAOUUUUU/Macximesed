@@ -9,6 +9,7 @@ struct ReportEnvelopeTests {
     let secret = Curve25519.KeyAgreement.PrivateKey()
     var key: ReportKey { ReportKey(id: 1, publicKey: secret.publicKey) }
 
+    @available(macOS 14, *)
     @Test func sealsAndOpensWithTheRightKey() throws {
         let text = Data("Macximesed bug report (format 1)\nhello".utf8)
         let sealed = try ReportEnvelope.seal(text, to: key)
@@ -19,6 +20,7 @@ struct ReportEnvelopeTests {
         #expect(try ReportEnvelope.open(sealed, with: secret, id: 1) == text)
     }
 
+    @available(macOS 14, *)
     @Test func aWrongKeyOrAChangedByteFails() throws {
         let sealed = try ReportEnvelope.seal(Data("x".utf8), to: key)
         #expect(throws: (any Error).self) { try ReportEnvelope.open(sealed, with: Curve25519.KeyAgreement.PrivateKey(), id: 1) }
@@ -36,6 +38,20 @@ struct ReportEnvelopeTests {
         let k = try #require(ReportKey(id: 3, base64: b64))
         #expect(k.publicKey.rawRepresentation == secret.publicKey.rawRepresentation)
         #expect(ReportKey(id: 3, base64: "not a key") == nil)
+    }
+
+    /// The encryption (HPKE) arrived with macOS 14; older Macs can still copy or save the report.
+    @Test func sendingNeedsASystemThatCanEncrypt() {
+        let url = URL(string: "https://relay.example/report")
+        #expect(!ReportSending(endpoint: url, key: key, systemCanEncrypt: false).isAvailable)
+        #expect(ReportSending(endpoint: url, key: key, systemCanEncrypt: true).isAvailable)
+    }
+
+    @Test func saysWhyItCannotSend() {
+        let url = URL(string: "https://relay.example/report")
+        #expect(ReportSending(endpoint: nil, key: nil, systemCanEncrypt: false).unavailableReason?.contains("isn't set up") == true)
+        #expect(ReportSending(endpoint: url, key: key, systemCanEncrypt: false).unavailableReason?.contains("macOS 14") == true)
+        #expect(ReportSending(endpoint: url, key: key, systemCanEncrypt: true).unavailableReason == nil)
     }
 
     /// Until the maintainer sets up the relay and key, sending is off and the app and CLI say so.

@@ -36,8 +36,15 @@ public enum ReportEnvelope {
 
     static let magic = Data("MXR1".utf8)
     static let info = Data("macx-report-v1".utf8)
-    static let suite = HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly
+    /// HPKE is in CryptoKit from macOS 14.
+    public static var systemCanEncrypt: Bool {
+        if #available(macOS 14, *) { true } else { false }
+    }
 
+    @available(macOS 14, *)
+    static var suite: HPKE.Ciphersuite { .Curve25519_SHA256_ChachaPoly }
+
+    @available(macOS 14, *)
     public static func seal(_ plaintext: Data, to key: ReportKey) throws -> Data {
         var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: suite, info: info)
         let header = magic + Data([key.id])
@@ -45,6 +52,7 @@ public enum ReportEnvelope {
         return header + sender.encapsulatedKey + ciphertext
     }
 
+    @available(macOS 14, *)
     public static func open(_ envelope: Data, with privateKey: Curve25519.KeyAgreement.PrivateKey, id: UInt8) throws -> Data {
         let e = Data(envelope)  // indices from 0
         guard e.count > 5 + 32 + 16, e.prefix(4) == magic else { throw Problem.notAReport }
@@ -74,12 +82,24 @@ public struct ReportSending: Sendable {
     public var endpoint: URL?
     public var key: ReportKey?
 
-    public init(endpoint: URL? = ReportSending.defaultEndpoint, key: ReportKey? = ReportKey.current) {
+    var systemCanEncrypt: Bool
+
+    public init(
+        endpoint: URL? = ReportSending.defaultEndpoint, key: ReportKey? = ReportKey.current,
+        systemCanEncrypt: Bool = ReportEnvelope.systemCanEncrypt
+    ) {
         self.endpoint = endpoint
         self.key = key
+        self.systemCanEncrypt = systemCanEncrypt
     }
 
-    public var isAvailable: Bool { endpoint?.scheme == "https" && key != nil }
+    public var isAvailable: Bool { unavailableReason == nil }
+
+    /// Why Send isn't offered, in words for the app and the command line.
+    public var unavailableReason: String? {
+        if endpoint?.scheme != "https" || key == nil { return "Sending isn't set up in this version yet." }
+        return systemCanEncrypt ? nil : "Sending a report needs macOS 14 or later."
+    }
 
     /// The relay answers `{"id": "<uuid>"}`. Only an ID-shaped answer is passed on to be shown.
     public static func reportID(from data: Data) -> String? {
@@ -91,7 +111,7 @@ public struct ReportSending: Sendable {
 
     /// Encrypts and posts the exact report text; returns the report ID to show. Nothing is stored on this Mac.
     public func send(_ text: String, timeout: TimeInterval = 30) throws -> String {
-        guard isAvailable, let endpoint, let key else { throw Problem.notSetUp }
+        guard isAvailable, let endpoint, let key, #available(macOS 14, *) else { throw Problem.notSetUp }
         let body = try ReportEnvelope.seal(Data(text.utf8), to: key)
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout

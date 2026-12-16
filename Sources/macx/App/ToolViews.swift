@@ -28,7 +28,7 @@ struct Loading: View {
 // MARK: Startup items
 
 struct StartupView: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
     @State private var note: String?
     @State private var query = ""
     @FocusState private var filtering: Bool
@@ -227,7 +227,7 @@ struct StartupView: View {
 // MARK: Check a file
 
 struct CheckView: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
     @State private var report: FileReport?
     @State private var checking: String?
     @State private var problem: String?
@@ -598,7 +598,7 @@ struct CheckView: View {
 // MARK: Clean
 
 struct CleanView: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
     @State private var lastBatch: UndoBatch?
     @State private var note: String?
     @State private var held = UndoUsage(batches: 0, bytes: 0)
@@ -825,7 +825,7 @@ struct CleanView: View {
 // MARK: Apps
 
 struct AppsView: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
     @State private var note: String?
     @State private var unusedOnly = false
     @State private var query = ""

@@ -100,6 +100,7 @@ extension AppModel {
         Task {
             let report = await Self.macxUpdate(install: false)
             end(id)
+            readSystemUpdate()
             switch report.status {
             case .available(let v), .urgent(let v, _):
                 updateAvailable = v
@@ -169,7 +170,7 @@ extension AppModel {
 // MARK: - The bar along the bottom of the window
 
 struct StatusBar: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
 
     var body: some View {
         VStack(spacing: 0) {
@@ -227,7 +228,7 @@ struct StatusBar: View {
 
 /// The update pop-up: a card above the status bar, in the window's own style.
 struct UpdatePrompt: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
     let version: String
 
     var body: some View {

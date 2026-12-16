@@ -62,7 +62,7 @@ struct Top: ParsableCommand {
     }
 
     static func render(uses: [CPUUse], level: ThermalLevel, pressure: ThermalPressure?, timeline: HeatTimeline, count: Int) {
-        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled ? "on (CPU capped)" : "off"
+        let lowPower = ProcessInfo.processInfo.lowPowerModeOn ? "on (CPU capped)" : "off"
         let boost = TweakLedger.load(at: Boost.defaultLedger) != nil ? "ON" : "off"
         let total = uses.reduce(0) { $0 + $1.cpuPercent }
         print(

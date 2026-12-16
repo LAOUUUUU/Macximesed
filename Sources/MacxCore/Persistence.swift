@@ -299,8 +299,12 @@ public enum BTMParser {
     /// with nobody at the screen (CI), and the dialogs queue when several run at once. As root it answers
     /// straight away with no dialog. So it only runs as root; the 8 s limit stays as a guard.
     public static func currentWithNote(
-        runner: CommandRunner = ProcessRunner(timeout: 8), isRoot: Bool = geteuid() == 0
+        runner: CommandRunner = ProcessRunner(timeout: 8), isRoot: Bool = geteuid() == 0,
+        os: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
     ) -> ([BTMRecord], String?) {
+        guard os.majorVersion >= 13 else {
+            return ([], "login items and background tasks can only be listed on macOS 13 or later, so they weren't checked.")
+        }
         guard isRoot else {
             return ([], "login items and background tasks need sudo (sfltool asks for an admin password otherwise): sudo macx persist")
         }

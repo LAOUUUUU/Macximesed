@@ -10,21 +10,26 @@ enum Entry {
             arguments: Array(CommandLine.arguments.dropFirst()), environment: ProcessInfo.processInfo.environment)
         let args = logSettings.arguments
         if LaunchMode.decide(arguments: args, environment: ProcessInfo.processInfo.environment) == .app {
-            // From a terminal (`macx app`) hand over to LaunchServices, so the app is its own process with its own
-            // Full Disk Access, not a child of the terminal. A development build outside the app runs in place.
-            if args == ["app"], let exe = Responsibility.executablePath,
-                let bundle = UpdateInstaller.enclosingApp(of: URL(fileURLWithPath: exe).resolvingSymlinksInPath())
-            {
-                let open = Process()
-                open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                open.arguments = [bundle.path]
-                try? open.run()
-                open.waitUntilExit()
+            #if MACX_CLI_ONLY
+                print("This is the command line build for macOS 11 and 12, so there's no app. Run: macx --help")
                 return
-            }
-            startLog(.app, logSettings)
-            Log.info("app", "Macximesed \(BuildVersion.current) started")
-            MainActor.assumeIsolated { MacxApp.run() }
+            #else
+                // From a terminal (`macx app`) hand over to LaunchServices, so the app is its own process with its own
+                // Full Disk Access, not a child of the terminal. A development build outside the app runs in place.
+                if args == ["app"], let exe = Responsibility.executablePath,
+                    let bundle = UpdateInstaller.enclosingApp(of: URL(fileURLWithPath: exe).resolvingSymlinksInPath())
+                {
+                    let open = Process()
+                    open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                    open.arguments = [bundle.path]
+                    try? open.run()
+                    open.waitUntilExit()
+                    return
+                }
+                startLog(.app, logSettings)
+                Log.info("app", "Macximesed \(BuildVersion.current) started")
+                MainActor.assumeIsolated { MacxApp.run() }
+            #endif
         }
         Responsibility.becomeOwnResponsibleProcessIfNeeded()
         startLog(LogRole.of(arguments: args), logSettings)

@@ -4,7 +4,7 @@ import ServiceManagement
 import SwiftUI
 
 struct MainView: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
 
     var body: some View {
         HStack(spacing: 0) {
@@ -57,7 +57,7 @@ struct MainView: View {
 }
 
 struct Sidebar: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
     @Namespace private var selection
 
     func count(_ s: AppModel.Section) -> String {
@@ -98,7 +98,7 @@ struct Sidebar: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(RowHover())
-                .focusEffectDisabled()
+                .noFocusRing()
                 .accessibilityAddTraits(model.section == s ? .isSelected : [])
                 .keyboardShortcut(KeyEquivalent(Character("\(AppModel.Section.allCases.firstIndex(of: s)! + 1)")), modifiers: .command)
             }
@@ -113,7 +113,7 @@ struct Sidebar: View {
 // MARK: Protection
 
 struct ProtectionView: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
     @State private var open: String?
 
     var headlineColor: Color {
@@ -161,11 +161,28 @@ struct ProtectionView: View {
                 }
             }
             .disabled(model.busy)
+            if let warning = model.systemUpdate { systemUpdate(warning) }
             facts
             Hairline()
             table
         }
         .onAppear { model.markSeen() }
+    }
+
+    /// Shown only while this Mac is missing Apple's security updates.
+    func systemUpdate(_ warning: String) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 16) {
+                Text(warning).font(Fonts.sans(12.5)).foregroundStyle(Ink.paused).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Software Update…") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Software-Update-Settings.extension")!)
+                }
+                .buttonStyle(PlainButtonStyle())
+            }
+            .padding(.horizontal, 48).padding(.vertical, 10)
+            Hairline()
+        }
     }
 
     var facts: some View {
@@ -357,7 +374,7 @@ struct ProtectionView: View {
 // MARK: Settings
 
 struct SettingsView: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
     @State private var loginItem = SMAppService.mainApp.status == .enabled
     @State private var ownCost: String?
     @State private var watchCost: String?

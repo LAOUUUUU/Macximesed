@@ -4,7 +4,7 @@ import SwiftUI
 /// The Risky tier on the Performance tab: folded away, in signal red, and three steps before anything changes
 /// (what breaks, type the item's name, a last yes after 5 seconds). Runs `macx risky` through the password prompt.
 struct RiskySection: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
     @State private var open = false
     @State private var states: [RiskyItem: String] = [:]
     @State private var asking: RiskyItem?

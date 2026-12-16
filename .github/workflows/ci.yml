@@ -28,7 +28,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Oldest supported macOS, current macOS on Apple silicon, and an Intel Mac.
+        # The oldest macOS GitHub still runs, the current one on Apple silicon, and an Intel Mac. macOS 11 to 14 are
+        # only checked by building for them.
         os: [macos-15, macos-26, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -92,6 +93,24 @@ jobs:
           if grep -q "didn't answer\|need sudo" persist-root.err; then echo "::error::sudo macx persist: $(cat persist-root.err)"; FAILED=1; else echo "ok: sudo macx persist read login items"; fi
           MACX_OWN_RESPONSIBILITY=1 $M privacy | grep -q 'macx itself' || { echo "::error::responsibility re-exec didn't take"; FAILED=1; }
           exit $FAILED
+
+  older:
+    name: Command line for macOS 11 and 12
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Fails if anything newer than macOS 11 is used unguarded, or the binary ends up needing a newer one.
+      - name: Build for macOS 11
+        run: scripts/release/make-cli-only.sh "$RUNNER_TEMP/macx-cli-only.tar.gz"
+      - name: Check the archive runs from where it's unpacked
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP/macx-cli-only.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          "$RUNNER_TEMP/unpacked/macx" --version
+          "$RUNNER_TEMP/unpacked/macx" scan --top 3
+          "$RUNNER_TEMP/unpacked/macx" app | grep -q "no app"
 
   sanitizers:
     name: Sanitizer (${{ matrix.sanitizer }})

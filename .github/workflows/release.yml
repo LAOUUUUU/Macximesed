@@ -21,6 +21,7 @@ jobs:
     outputs:
       sha256: ${{ steps.build.outputs.sha256 }}
       app_sha256: ${{ steps.installers.outputs.app_sha256 }}
+      cli_sha256: ${{ steps.installers.outputs.cli_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check the tag matches macx --version
@@ -88,6 +89,10 @@ jobs:
             echo "::error::the app archive has ._ files in it"; exit 1
           fi
           echo "app_sha256=$(cut -d' ' -f1 "installers/Macximesed-$VER-app.tar.gz.sha256")" >> "$GITHUB_OUTPUT"
+          # The command line for macOS 11 and 12, signed with the same certificate.
+          CLI="macx-${GITHUB_REF_NAME}-macos11-cli.tar.gz"
+          scripts/release/make-cli-only.sh "installers/$CLI" "$ID" "$KC"
+          echo "cli_sha256=$(cut -d' ' -f1 "installers/$CLI.sha256")" >> "$GITHUB_OUTPUT"
       - name: Forget the release certificate
         if: always()
         run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2>/dev/null || true
@@ -118,10 +123,13 @@ jobs:
 
           Right-clicking and choosing *Open* no longer gets past this on current macOS. Use **Open Anyway**.
 
+          ### Which download
+          macOS 13 or later: the .pkg or .dmg. macOS 11 or 12: `macx-*-macos11-cli.tar.gz` (command line only, no app and no live watch).
+
           ### .tar.gz (command line only)
           Check the `.sha256` file, then run this in Terminal:
           ```
-          tar -xzf macx-*.tar.gz && xattr -d com.apple.quarantine macx && ./macx --help
+          tar -xzf macx-*-macos-universal.tar.gz && xattr -d com.apple.quarantine macx && ./macx --help
           ```
 
           You only need to do this once per download.
@@ -132,6 +140,7 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" installers/*.pkg installers/*.pkg.sha256 installers/*.dmg installers/*.dmg.sha256 \
             installers/*-app.tar.gz installers/*-app.tar.gz.sha256 "$ASSET" "$ASSET.sha256" \
+            installers/*-macos11-cli.tar.gz installers/*-macos11-cli.tar.gz.sha256 \
             --title "Macximesed $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
 
   channel:
@@ -146,4 +155,5 @@ jobs:
       version: ${{ github.ref_name }}
       sha256: ${{ needs.release.outputs.sha256 }}
       app_sha256: ${{ needs.release.outputs.app_sha256 }}
+      cli_sha256: ${{ needs.release.outputs.cli_sha256 }}
     secrets: inherit

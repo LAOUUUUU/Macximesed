@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
         model.windowOpen = true
-        NSApp.activate()
+        NSApp.bringForward()
     }
 
     func showSetup() {
@@ -123,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         }
         NSApp.setActivationPolicy(.regular)
         setupWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        NSApp.bringForward()
     }
 
     /// Finished or skipped: it doesn't open by itself again (Settings has "Run setup again").
@@ -357,7 +357,7 @@ enum Glyph {
 }
 
 struct MenuPanelView: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
     let open: (AppModel.Section?) -> Void
     let close: () -> Void
 
@@ -415,7 +415,7 @@ struct MenuPanelView: View {
                     .padding(.horizontal, 18).padding(.vertical, 7)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(RowHover()).focusEffectDisabled()
+                .buttonStyle(RowHover()).noFocusRing()
                 .reveal(i, rise: 4)
             }
             Hairline().padding(.top, 6)
@@ -458,7 +458,7 @@ struct MenuPanelView: View {
             .padding(.horizontal, 18).padding(.vertical, 6)
             .contentShape(Rectangle())
         }
-        .buttonStyle(RowHover()).focusEffectDisabled()
+        .buttonStyle(RowHover()).noFocusRing()
     }
 }
 

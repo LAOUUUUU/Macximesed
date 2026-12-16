@@ -40,6 +40,7 @@ public struct ChamberConsole: Sendable, Equatable {
 public enum ChamberVM {
     public enum Problem: Error, CustomStringConvertible {
         case needsEntitlement
+        case needsNewerMacOS
         case configuration(String)
         case startFailed(String)
 
@@ -47,6 +48,7 @@ public enum ChamberVM {
             switch self {
             case .needsEntitlement:
                 "This macx can't start virtual machines: it needs the Virtualization entitlement. Use the installed macx (scripts/install.sh signs it with the entitlement)."
+            case .needsNewerMacOS: "The detonation chamber needs macOS 12 or later."
             case .configuration(let why): "The chamber's VM setup was refused: \(why)"
             case .startFailed(let why): "The chamber didn't start: \(why)"
             }
@@ -63,6 +65,7 @@ public enum ChamberVM {
     public static func run(
         kernel: URL, initramfs: Data, timeLimit: TimeInterval, onReady: (@Sendable () -> Void)? = nil
     ) throws -> Run {
+        guard #available(macOS 12, *) else { throw Problem.needsNewerMacOS }
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent("macx-chamber-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

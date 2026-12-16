@@ -11,6 +11,7 @@ on:
       version: { type: string, required: true }
       sha256: { type: string, required: true }
       app_sha256: { type: string, required: false, default: "" }
+      cli_sha256: { type: string, required: false, default: "" }
   workflow_dispatch:
     inputs:
       minimum_safe:
@@ -47,6 +48,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           SHA256: ${{ inputs.sha256 }}
           APP_SHA256: ${{ inputs.app_sha256 }}
+          CLI_SHA256: ${{ inputs.cli_sha256 }}
           MINIMUM_SAFE: ${{ inputs.minimum_safe }}
           REASON: ${{ inputs.reason }}
           ADVISORY: ${{ inputs.advisory }}
@@ -59,7 +61,7 @@ jobs:
           cp -R site/. out/
           # The current published file, so the sequence goes up and the floor is kept.
           curl -fsSL "https://laouuuuu.github.io/Macximesed/channel/v1.json" -o previous.json || echo '{}' > previous.json
-          args=(--previous previous.json --out out/channel/v1.json)
+          args=(--previous previous.json --out out/channel/v1.json --security-releases data/security-releases.json)
           if [ -n "$VERSION" ]; then
             args+=(--version "${VERSION#v}" --sha256 "$SHA256"
                    --url "https://github.com/$REPO/releases/download/$VERSION/macx-$VERSION-macos-universal.tar.gz"
@@ -67,6 +69,10 @@ jobs:
             if [ -n "${APP_SHA256:-}" ]; then
               args+=(--app-sha256 "$APP_SHA256"
                      --app-url "https://github.com/$REPO/releases/download/$VERSION/Macximesed-${VERSION#v}-app.tar.gz")
+            fi
+            if [ -n "${CLI_SHA256:-}" ]; then
+              args+=(--cli-sha256 "$CLI_SHA256"
+                     --cli-url "https://github.com/$REPO/releases/download/$VERSION/macx-$VERSION-macos11-cli.tar.gz")
             fi
           fi
           if [ -n "${MINIMUM_SAFE:-}" ]; then args+=(--minimum-safe "$MINIMUM_SAFE" --reason "$REASON"); fi

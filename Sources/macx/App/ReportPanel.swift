@@ -5,7 +5,7 @@ import SwiftUI
 /// Settings > Problems: make a bug report, see all of it, then copy, save or send it. Nothing leaves the Mac until
 /// Send is pressed, and Send only appears once the relay and the maintainer's key are built in.
 struct ReportPanel: View {
-    @Bindable var model: AppModel
+    @ObservedObject var model: AppModel
     @State private var description = ""
     @State private var keepFiles = false
     @State private var keepApps = false
@@ -26,7 +26,7 @@ struct ReportPanel: View {
             TextEditor(text: $description)
                 .font(Fonts.sans(13)).scrollContentBackground(.hidden).padding(6).frame(height: 64)
                 .overlay(Rectangle().stroke(Ink.outline, lineWidth: 1))
-                .onChange(of: description) { report = nil }
+                .onChange(of: description) { _ in report = nil }
             HStack {
                 Text("Keep file names in your folders").font(Fonts.sans(13))
                 Spacer()
@@ -68,7 +68,7 @@ struct ReportPanel: View {
                                 "Encrypted on this Mac to the maintainer's key, so the relay in between can't read it. No name, email or ID of this Mac goes with it. Kept 90 days."
                         )
                     } else {
-                        Text("Sending isn't set up in this version yet.").font(Fonts.sans(12)).foregroundStyle(Ink.grey)
+                        Text(ReportSending().unavailableReason ?? "").font(Fonts.sans(12)).foregroundStyle(Ink.grey)
                         Button("Open a GitHub issue") { NSWorkspace.shared.open(Self.issues) }.buttonStyle(PlainButtonStyle())
                         InfoButton(text: "GitHub issues are public and need an account. Paste the copied report there if you like.")
                     }

@@ -183,6 +183,30 @@ struct UpdateInstallTests {
         #expect(FileManager.default.isExecutableFile(atPath: target.path))
     }
 
+    /// The macOS 11 build ships Swift's concurrency library beside the program, which needs it to start.
+    @Test func bringsTheLibraryTheNewBinaryNeeds() throws {
+        let tmp = try TempDir()
+        let target = try tmp.file("bin/macx", "old binary")
+        let dir = tmp.url.appendingPathComponent("pkg")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let library = "libswift_Concurrency.dylib"
+        for name in ["macx", library] {
+            try FileManager.default.copyItem(atPath: "/bin/ls", toPath: dir.appendingPathComponent(name).path)
+        }
+        let tgz = tmp.url.appendingPathComponent("with-library.tar.gz")
+        _ = try ProcessRunner().run("/usr/bin/tar", ["-czf", tgz.path, "-C", dir.path, "macx", library])
+        let data = try Data(contentsOf: tgz)
+        // Like the real binary, it only answers `--version` with the library next to it.
+        let installer = UpdateInstaller(
+            versionOf: { binary in
+                FileManager.default.fileExists(atPath: binary.deletingLastPathComponent().appendingPathComponent(library).path)
+                    ? "0.3.0" : nil
+            }, previousFolder: tmp.url.appendingPathComponent("previous"))
+        try installer.install(data, sha256: sha256(data), version: "0.3.0", over: target, installed: SemVer("0.2.0")!)
+        let installed = target.deletingLastPathComponent().appendingPathComponent(library)
+        #expect(try Data(contentsOf: installed) == Data(contentsOf: URL(fileURLWithPath: "/bin/ls")))
+    }
+
     @Test func refusesAWrongHash() throws {
         let tmp = try TempDir()
         let target = try tmp.file("bin/macx", "old binary")

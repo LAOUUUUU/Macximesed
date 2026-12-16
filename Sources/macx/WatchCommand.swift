@@ -83,6 +83,7 @@ struct Watch: ParsableCommand {
             return
         }
 
+        if let why = Requirements.liveWatch() { throw UserError(why) }
         guard geteuid() == 0 else {
             throw UserError("Live watching needs root. Run: sudo \(Responsibility.executablePath ?? "macx") watch")
         }

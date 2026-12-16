@@ -1,12 +1,13 @@
 import AppKit
 import MacxCore
-import Observation
 import UserNotifications
 
 /// What the window and the menu bar show, read from the real daemon: launchd's answer, the daemon's status file,
 /// the root-owned pause file and the alert log. Nothing here needs root; changes go through `runAdmin`.
-@MainActor @Observable
-final class AppModel {
+/// An `ObservableObject`, not `@Observable`, so the app runs on macOS 13. Every `@Published` write redraws every page, so
+/// anything that runs on a timer writes only what changed (`publish`).
+@MainActor
+final class AppModel: ObservableObject {
     enum Section: String, CaseIterable, Identifiable {
         case protection = "Protection"
         case startup = "Startup items"
@@ -18,61 +19,63 @@ final class AppModel {
         var id: String { rawValue }
     }
 
-    var section: Section = .protection
-    var state: WatchState = .starting
-    var pid: Int?
-    var installed = false
-    var freezesOnCritical = false
-    var downloadsWatched = true
-    var daemonLogLevel: LogLevel = .info
-    var fullDiskAccess = false
-    var records: [AlertRecord] = []
-    var expected = ExpectedPrograms()
-    var seriousOnly = true
-    var lastSeenCritical: Date
-    var adminError: String?
-    var busy = false
-    var notifications: SetupFacts.Notifications = .notAsked
-    var chamber: ChamberJob = .unknown
-    var askAfterCrash = ReportState.load().askAfterCrash
-    var reportOpen = false
-    var crashNote: String?
+    @Published var section: Section = .protection
+    @Published var state: WatchState = .starting
+    @Published var pid: Int?
+    @Published var installed = false
+    @Published var freezesOnCritical = false
+    @Published var downloadsWatched = true
+    @Published var daemonLogLevel: LogLevel = .info
+    @Published var fullDiskAccess = false
+    @Published var records: [AlertRecord] = []
+    @Published var expected = ExpectedPrograms()
+    @Published var seriousOnly = true
+    @Published var lastSeenCritical: Date
+    @Published var adminError: String?
+    /// Set when this Mac is missing Apple's security updates.
+    @Published var systemUpdate: String?
+    @Published var busy = false
+    @Published var notifications: SetupFacts.Notifications = .notAsked
+    @Published var chamber: ChamberJob = .unknown
+    @Published var askAfterCrash = ReportState.load().askAfterCrash
+    @Published var reportOpen = false
+    @Published var crashNote: String?
 
     // The status bar and the update pop-up (AppActivity.swift).
-    var activities: [Activity] = []
-    var finished: Finished?
-    var updateAvailable: String?
-    var updateUrgent = false
-    var updatePrompt: String?
-    var updating = false
-    var windowOpen = false
+    @Published var activities: [Activity] = []
+    @Published var finished: Finished?
+    @Published var updateAvailable: String?
+    @Published var updateUrgent = false
+    @Published var updatePrompt: String?
+    @Published var updating = false
+    @Published var windowOpen = false
 
     enum ChamberJob: Equatable {
         case unknown, notSetUp, settingUp, ready
         case failed(String)
     }
 
-    @ObservationIgnored var runSetup: (() -> Void)?
-    @ObservationIgnored private var notifier = AppNotifications(started: Date())
+    var runSetup: (() -> Void)?
+    private var notifier = AppNotifications(started: Date())
 
     // Scan results, kept while the app runs so going back to a screen doesn't scan again ("Scan again" does).
-    var startupItems: [PersistenceItem]?
-    var startupFindings: [Finding] = []
-    var startupAdded: Set<String> = []
-    var startupHasBaseline = false
-    var cleanItems: [CleanupItem]?
-    var cleanChosen: Set<String> = []
-    var apps: [AppInfo]?
-    var appsSkipped = 0
+    @Published var startupItems: [PersistenceItem]?
+    @Published var startupFindings: [Finding] = []
+    @Published var startupAdded: Set<String> = []
+    @Published var startupHasBaseline = false
+    @Published var cleanItems: [CleanupItem]?
+    @Published var cleanChosen: Set<String> = []
+    @Published var apps: [AppInfo]?
+    @Published var appsSkipped = 0
 
     // Counts the sidebar shows once a screen has scanned.
-    var startupCount: Int?
-    var cleanBytes: UInt64?
-    var appCount: Int?
+    @Published var startupCount: Int?
+    @Published var cleanBytes: UInt64?
+    @Published var appCount: Int?
 
-    @ObservationIgnored private var tail = AlertTail(file: AppModel.alertFile)
-    @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored let defaults = UserDefaults.standard
+    private var tail = AlertTail(file: AppModel.alertFile)
+    private var timer: Timer?
+    let defaults = UserDefaults.standard
 
     static var alertFile: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Macximesed/watch.jsonl")
@@ -87,6 +90,7 @@ final class AppModel {
         lastSeenCritical = Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: "lastSeenCritical"))
         records = tail.readNew().suffix(20_000).map { $0 }
         refresh()
+        readSystemUpdate()
         readNotificationStatus()
         readChamber()
         checkForCrashes()
@@ -107,15 +111,25 @@ final class AppModel {
     }
 
     private func apply(_ s: DaemonSnapshot) {
-        installed = s.installed
-        pid = s.info.pid
-        freezesOnCritical = s.suspend
-        downloadsWatched = s.downloads
-        daemonLogLevel = s.logLevel
-        fullDiskAccess = s.fullDiskAccess
-        let next = WatchState.derive(
-            installed: s.installed, running: s.info.state == "running", status: s.status, pausedUntil: s.pausedUntil, now: Date())
-        if next != state { state = next }
+        publish(\.installed, s.installed)
+        publish(\.pid, s.info.pid)
+        publish(\.freezesOnCritical, s.suspend)
+        publish(\.downloadsWatched, s.downloads)
+        publish(\.daemonLogLevel, s.logLevel)
+        publish(\.fullDiskAccess, s.fullDiskAccess)
+        publish(
+            \.state,
+            WatchState.derive(
+                installed: s.installed, running: s.info.state == "running", status: s.status, pausedUntil: s.pausedUntil, now: Date()))
+    }
+
+    /// At launch, and again after each update check, which may bring a newer list of Apple's releases.
+    func readSystemUpdate() {
+        publish(\.systemUpdate, SecurityReleases.load().warning(for: ProcessInfo.processInfo.operatingSystemVersion))
+    }
+
+    private func publish<V: Equatable>(_ key: ReferenceWritableKeyPath<AppModel, V>, _ value: V) {
+        if self[keyPath: key] != value { self[keyPath: key] = value }
     }
 
     // MARK: Alerts

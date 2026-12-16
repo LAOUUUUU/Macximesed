@@ -57,7 +57,7 @@ public enum SmallBoosts {
                 desktopWidgetsShown: desktopWidgetsShownNow(), brightness: builtInBrightness(), charging: chargingNow(),
                 thermal: thermal)
             f.onBattery = PowerSource.onBattery
-            f.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+            f.lowPowerMode = ProcessInfo.processInfo.lowPowerModeOn
             f.battery = smartBattery()
             return f
         }
@@ -85,7 +85,7 @@ public enum SmallBoosts {
     }
 
     static func smartBattery() -> BatteryHealth? {
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        let service = IOServiceGetMatchingService(mach_port_t(0), IOServiceMatching("AppleSmartBattery"))
         guard service != 0 else { return nil }
         defer { IOObjectRelease(service) }
         var props: Unmanaged<CFMutableDictionary>?
@@ -99,7 +99,7 @@ public enum SmallBoosts {
 
     /// The built-in screen's brightness on Apple silicon (nil on Intel, or with the lid closed and no backlight).
     static func builtInBrightness() -> Double? {
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleARMBacklight"))
+        let service = IOServiceGetMatchingService(mach_port_t(0), IOServiceMatching("AppleARMBacklight"))
         guard service != 0 else { return nil }
         defer { IOObjectRelease(service) }
         guard

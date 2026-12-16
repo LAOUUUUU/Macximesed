@@ -144,7 +144,7 @@ struct Report: ParsableCommand {
         guard save == nil, !copy else { return }
         let sending = ReportSending()
         guard sending.isAvailable else {
-            print("That's the whole report. Sending isn't set up in this version yet.")
+            print("That's the whole report. \(sending.unavailableReason ?? "")")
             print("Save it: macx report --save FILE    Copy it: macx report --copy")
             print("To post it yourself: https://github.com/LAOUUUUU/Macximesed/issues/new (public, needs a GitHub account)")
             return
@@ -196,6 +196,7 @@ struct ReportOpen: ParsableCommand {
     @Option(help: "Key id the report should name.") var id: UInt8 = 1
 
     func run() throws {
+        guard #available(macOS 14, *) else { throw UserError("Opening reports needs macOS 14 or later.") }
         let raw = try String(contentsOf: URL(fileURLWithPath: (key as NSString).expandingTildeInPath), encoding: .utf8)
         guard let data = Data(base64Encoded: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
             let secret = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data)

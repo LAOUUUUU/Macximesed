@@ -42,6 +42,7 @@ struct Chamber: ParsableCommand {
 
         func run() throws {
             setvbuf(stdout, nil, _IOLBF, 0)
+            if let why = Requirements.chamber() { throw UserError(why) }
             let manifest = try ChamberManifest.bundled()
             let mirror = ProcessInfo.processInfo.environment["MACX_CHAMBER_MIRROR"].map { URL(fileURLWithPath: $0) }
             let setup = ChamberSetup(
@@ -81,6 +82,7 @@ struct Chamber: ParsableCommand {
 
         func run() throws {
             setvbuf(stdout, nil, _IOLBF, 0)
+            if let why = Requirements.chamber() { throw UserError(why) }
             guard (5...300).contains(seconds) else { throw UserError("--seconds must be between 5 and 300.") }
             let url = URL(fileURLWithPath: (file as NSString).expandingTildeInPath)
             if let pinned = try? ChamberSample(pinning: url) { print("\(url.lastPathComponent)  SHA-256 \(pinned.sha256)") }
