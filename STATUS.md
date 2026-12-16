@@ -6,7 +6,7 @@ Steps run from easiest to hardest, and each one needs only steps already built. 
 
 ## Older macOS (next release, 0.6.0; [brief](research/older-macos/RESEARCH.md), approved by Lao 2026-12-15)
 Built on 2026-12-15: the app on macOS 13+, a command line download for 11 and 12, and the missing-security-updates warning. Apple's [14 December updates](https://support.apple.com/en-us/100100) (15.8.4, 26.7.4, 27.3) started it.
-- [ ] CI green, including the macOS 11 build (Xcode 26).
+- [x] CI green, including the macOS 11 build with Xcode 26 (2026-12-15, run 49718528284).
 - [ ] Try it on a real macOS 11, 12, 13 and 14 (nothing below 15 has been run).
 - [ ] When Apple ships the next updates: change `data/security-releases.json` and `SecurityReleases.builtIn` together (a test compares them). The channel picks the file up at the next release or a manual channel run.
 - [ ] macOS 27.3 is out: the re-checks below are due.
