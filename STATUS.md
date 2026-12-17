@@ -4,12 +4,15 @@ The job list: what is being built now and what comes next. Finished work moves t
 
 Steps run from easiest to hardest, and each one needs only steps already built. The full plan is in [research/macximesed-v1/RESEARCH.md](research/macximesed-v1/RESEARCH.md).
 
-## Older macOS (next release, 0.6.0; [brief](research/older-macos/RESEARCH.md), approved by Lao 2026-12-15)
+## Older macOS (released as 0.6.0, 2026-12-17; [brief](research/older-macos/RESEARCH.md), approved by Lao 2026-12-15)
 Built on 2026-12-15: the app on macOS 13+, a command line download for 11 and 12, and the missing-security-updates warning. Apple's [14 December updates](https://support.apple.com/en-us/100100) (15.8.4, 26.7.4, 27.3) started it.
 - [x] CI green, including the macOS 11 build with Xcode 26 (2026-12-15, run 49718528284).
 - [ ] Try it on a real macOS 11, 12, 13 and 14 (nothing below 15 has been run).
 - [ ] When Apple ships the next updates: change `data/security-releases.json` and `SecurityReleases.builtIn` together (a test compares them). The channel picks the file up at the next release or a manual channel run.
 - [ ] macOS 27.3 is out: the re-checks below are due.
+
+## 0.6.0 (2026-12-17)
+Older macOS: the app on 13 and 14 as well as 15+, a command line download for 11 and 12, the missing-security-updates warning, URLhaus and ThreatFox in the bad-site list (macOS entries only), and a fix for a privacy popup that froze `macx` run from Documents, Desktop or Downloads. Built and compile-checked for 11-14; only run on macOS 27.
 
 ## 0.5.1 (2026-12-02)
 Trusting a download: `macx allow PATH` for a file, folder or app, and putting a quarantined folder or app back now really stops the Downloads watch quarantining it again (it was remembered as one file, which never works for a folder). Found by an unsigned game folder quarantined three times.

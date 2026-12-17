@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
 ### Added
 - **abuse.ch URLhaus and ThreatFox in the bad-site list**, macOS entries only (AMOS and other Mac families, their links, domains and server addresses, and links to `.dmg` or `.pkg` files URLhaus lists), with abuse.ch's consent. Labelled as their data, non-commercial and not MIT.
 - **Older macOS.** The app and everything in it now runs on **macOS 13 and 14** as well as 15 and later (on 13 a bug report can be copied or saved, not sent). **macOS 11 and 12** get a command line download, `macx-vX.Y.Z-macos11-cli.tar.gz`: no app and no live watch (Apple's `eslogger` arrived in 13), no login items in `persist`, and no chamber on 11. It updates only to that download. These versions are built for and checked by the compiler, **not yet tested on a real Mac** running them.
