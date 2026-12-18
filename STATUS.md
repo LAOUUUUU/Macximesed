@@ -8,6 +8,7 @@ Steps run from easiest to hardest, and each one needs only steps already built. 
 Built on 2026-12-15: the app on macOS 13+, a command line download for 11 and 12, and the missing-security-updates warning. Apple's [14 December updates](https://support.apple.com/en-us/100100) (15.8.4, 26.7.4, 27.3) started it.
 - [x] CI green, including the macOS 11 build with Xcode 26 (2026-12-15, run 49718528284).
 - [ ] Try it on a real macOS 11, 12, 13 and 14 (nothing below 15 has been run).
+- [ ] 0.6.0 channel run (2026-12-17/18) was cancelled by its 10-minute limit while MalwareBazaar answered 502 (AMOS tag: error; Banshee, Poseidon gave up). The GitHub release is out; the channel is published by hand with `channel.yml` (version + SHA-256 inputs, `reuse_hash_feed`), which needs to be on main. Next release: keep the published hashes of any tag that fails, so a bad gateway day can't thin the feed.
 - [ ] When Apple ships the next updates: change `data/security-releases.json` and `SecurityReleases.builtIn` together (a test compares them). The channel picks the file up at the next release or a manual channel run.
 - [ ] macOS 27.3 is out: the re-checks below are due.
 

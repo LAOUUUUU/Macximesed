@@ -2,7 +2,8 @@ name: Update channel
 
 # Builds, signs and publishes the update channel (channel/v1.json + .sig) to GitHub Pages.
 #  - Called by release.yml after a release, with that release's version and SHA-256.
-#  - Run by hand (Actions → Update channel → Run workflow) to raise or clear the security floor.
+#  - Run by hand (Actions → Update channel → Run workflow) to raise or clear the security floor, or to publish a release
+#    whose channel run failed (give the version and the three SHA-256 values from the release's .sha256 files).
 # Signing happens in the protected `release` environment: it waits for Lao's approval, and the signing
 # key is that environment's secret and nowhere else.
 on:
@@ -14,6 +15,16 @@ on:
       cli_sha256: { type: string, required: false, default: "" }
   workflow_dispatch:
     inputs:
+      version:
+        description: "Publish this release (v0.6.0) instead of only changing the floor; needs the SHA-256 values below"
+        required: false
+      sha256: { description: "SHA-256 of macx-<version>-macos-universal.tar.gz", required: false }
+      app_sha256: { description: "SHA-256 of Macximesed-<version>-app.tar.gz", required: false }
+      cli_sha256: { description: "SHA-256 of macx-<version>-macos11-cli.tar.gz", required: false }
+      reuse_hash_feed:
+        description: "Keep the published hash feed instead of asking MalwareBazaar again (abuse.ch allows one query run per release)"
+        type: boolean
+        default: false
       minimum_safe:
         description: "Versions below this are unsafe and get updated automatically (empty = keep the current floor)"
         required: false
@@ -40,7 +51,7 @@ jobs:
     name: Build and sign the channel
     runs-on: ubuntu-latest
     environment: release
-    timeout-minutes: 10
+    timeout-minutes: 30  # a release asks MalwareBazaar, and its gateway sometimes needs minutes of retries
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build channel/v1.json
@@ -53,6 +64,7 @@ jobs:
           REASON: ${{ inputs.reason }}
           ADVISORY: ${{ inputs.advisory }}
           CLEAR_FLOOR: ${{ inputs.clear_floor }}
+          REUSE_HASH_FEED: ${{ inputs.reuse_hash_feed }}
           MALWAREBAZAAR_KEY: ${{ secrets.MALWAREBAZAAR_KEY }}
           REPO: ${{ github.repository }}
         run: |
@@ -80,7 +92,7 @@ jobs:
           if [ "${CLEAR_FLOOR:-false}" = "true" ]; then args+=(--clear-floor); fi
           # The malware hash feed: curated list plus MalwareBazaar tags when a key is set. abuse.ch's consent allows one
           # query run per release, so a run that isn't a release rebuilds from the published feed.
-          if [ -n "$VERSION" ]; then
+          if [ -n "$VERSION" ] && [ "${REUSE_HASH_FEED:-false}" != "true" ]; then
             python3 -I scripts/release/make-feed.py out/feed/v1.json
           else
             curl -fsSL --retry 3 "https://laouuuuu.github.io/Macximesed/feed/v1.json" -o published-feed.json
