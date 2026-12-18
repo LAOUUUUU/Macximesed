@@ -8,7 +8,8 @@ Steps run from easiest to hardest, and each one needs only steps already built. 
 Built on 2026-12-15: the app on macOS 13+, a command line download for 11 and 12, and the missing-security-updates warning. Apple's [14 December updates](https://support.apple.com/en-us/100100) (15.8.4, 26.7.4, 27.3) started it.
 - [x] CI green, including the macOS 11 build with Xcode 26 (2026-12-15, run 49718528284).
 - [ ] Try it on a real macOS 11, 12, 13 and 14 (nothing below 15 has been run).
-- [ ] 0.6.0 channel run (2026-12-17/18) was cancelled by its 10-minute limit while MalwareBazaar answered 502 (AMOS tag: error; Banshee, Poseidon gave up). The GitHub release is out; the channel is published by hand with `channel.yml` (version + SHA-256 inputs, `reuse_hash_feed`), which needs to be on main. Next release: keep the published hashes of any tag that fails, so a bad gateway day can't thin the feed.
+- [x] 0.6.0 channel published 2026-12-17 (run 50205000699). The release's own channel job was cancelled by its 10-minute limit while MalwareBazaar answered 502, so it was published by hand with `channel.yml` (version + SHA-256 inputs, `reuse_hash_feed`): the hash feed is 0.5.1's 527 entries.
+- [ ] Before the next release: keep the published hashes of any MalwareBazaar tag that fails, so a bad gateway day can't thin the feed.
 - [ ] When Apple ships the next updates: change `data/security-releases.json` and `SecurityReleases.builtIn` together (a test compares them). The channel picks the file up at the next release or a manual channel run.
 - [ ] macOS 27.3 is out: the re-checks below are due.
 
@@ -72,10 +73,10 @@ Known-bad sites, where a download came from, disguised files. Built on branch `c
 - [x] Static eval on f810ff7 (2026-12-02, on a GitHub macOS 26.7.2 runner so the live watch didn't need pausing): 17 of 17 attacks flagged (12 dangerous), 0 of 11 installers dangerous, unchanged. The disguise eval passed there too.
 - [x] Real files on Lao's Mac (2026-12-02, Terminal.app, with the built bad-site list): 52 items, none stricter, nothing newly dangerous; only `from-page-script` (low) on 2 downloads ([counts](research/evaluation/real-files-results.md)).
 - [x] abuse.ch consent (asked 2026-12-02, given in writing 2026-12-04) for both the MalwareBazaar hashes in the hash feed and a filtered URLhaus/ThreatFox list, on three conditions: the data files are labelled abuse.ch data, non-commercial, under their Terms of Use and not MIT; one query run or export download per release, with our own Auth-Key; used only for lookups inside Macximesed, never offered as a general-purpose feed. May be withdrawn if the project's scope, data use or commercial status changes (tell them if so).
-- [ ] The live `feed/v1.json` gets the label when the next release rebuilds it.
+- [x] The live `feed/v1.json` carries the label (0.6.0).
 - [x] URLhaus and ThreatFox macOS entries in the bad-site list (2026-12-16, `make-indicators.py`; same conditions).
-- [ ] At the next release, read the channel run's log: the URLhaus and ThreatFox parsing was written without a key, so it has never seen a real export. It warns if the columns differ.
-- [ ] The first published list comes with the next release (the channel workflow builds it).
+- [x] The URLhaus and ThreatFox parsing worked on the first real exports (0.6.0 channel run: ThreatFox 5170, URLhaus 614 kept, no column warnings).
+- [x] First list published with 0.6.0: 10698 entries.
 
 ## Check on macOS 27.3 (expected early December 2026)
 Apple's 27.3 changes Full Disk Access ([Apple's post](https://developer.apple.com/news?id=oqng0zjk), 2026-11-16): users are guided to grant only specific folders, there's a new grant prompt and a menu-bar list of apps with access, and grants made before the update stay in effect. Endpoint Security and eslogger aren't mentioned, and the new entitlements are only for backup and assistive-technology apps.
